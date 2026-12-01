@@ -5,15 +5,15 @@ import { join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test } from 'node:test';
+import { chromium, expect, type BrowserContext, type Page } from '@playwright/test';
 import { createAuth } from '../../apps/api/src/auth/auth.js';
 import { createApp } from '../../apps/api/src/app.js';
 
 type Confirmation = { provider: string; orderId: string; amountIdr: string; currency: string };
 type Fixture = Awaited<ReturnType<typeof setupFixture>>;
 
-test('real backend customer portal flow stays private across accounts', async ({ browser }) => {
-  test.setTimeout(60_000);
+test('real backend customer portal flow stays private across accounts', { timeout: 55_000 }, async () => {
   const fixture = await setupFixture();
   const staticRoot = fileURLToPath(new URL('../../dist/web/', import.meta.url));
   let uiServer: Server | undefined;
@@ -23,7 +23,9 @@ test('real backend customer portal flow stays private across accounts', async ({
   let contextB: BrowserContext | undefined;
   let confirmed: Confirmation | null = null;
 
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
+    browser = await chromium.launch();
     // The UI server owns the browser origin. API requests are proxied through it,
     // so Better Auth, cookies, and all portal fetches remain same-origin.
     const ui = await startUiServer(staticRoot, () => apiTarget);
@@ -187,6 +189,7 @@ test('real backend customer portal flow stays private across accounts', async ({
   } finally {
     await contextA?.close();
     await contextB?.close();
+    await browser?.close();
     await app?.close();
     if (uiServer) await closeServer(uiServer);
     await fixture.database.end();
@@ -200,7 +203,7 @@ async function setupFixture() {
   try {
     const existing = await database.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     if (existing.rowCount) throw new Error('Test database is not empty');
-    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql']) {
+    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql']) {
       await database.query(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
     }
     return { database, messages: [] as { to: string; subject: string; url: string }[] };

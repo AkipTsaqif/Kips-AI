@@ -21,7 +21,7 @@ before(async () => {
 
 after(async () => { await db?.end(); });
 
-function makeApp() {
+function makeApp(now = () => new Date()) {
   const app = Fastify();
   const gateway: PaymentGateway = {
     provider: 'fixture',
@@ -36,7 +36,7 @@ function makeApp() {
     creditsPerIdr: 1_000_000n,
     minIdr: 1,
     maxIdr: 10,
-    presets: [1],
+    presets: [1], now,
   }).then(() => app);
 }
 
@@ -63,7 +63,28 @@ test('concurrent repeats keep one manual-review row per identity and preserve di
 });
 
 test('historical duplicate reconciliation rows remain while new identity is unique', async () => {
-  const rows = await db.query("SELECT id, repeat_identity_active FROM payment_reconciliation WHERE order_id='legacy' ORDER BY id");
+  const rows = await db.query("SELECT id, repeat_identity_active FROM payment_reconciliation WHERE order_id='legacy-order' ORDER BY id");
   assert.deepEqual(rows.rows, [{ id: 'historic-1', repeat_identity_active: true }, { id: 'historic-2', repeat_identity_active: false }]);
   await assert.rejects(db.query("INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ('historic-3','legacy','legacy-order','1','IDR','mismatch')"));
+});
+
+test('late and overflow retries each leave a single review case and no funding', async () => {
+  let time = Date.now();
+  const app = await makeApp(() => new Date(time));
+  try {
+    const post = (path: string, payload: object) => app.inject({ method: 'POST', url: '/api/payments/' + path, headers: { origin: 'http://local' }, payload });
+    const quote = (await post('quote', { amountIdr: 1 })).json();
+    const order = (await post('orders', { quoteId: quote.quoteId })).json();
+    const event = { provider: 'fixture', orderId: order.id, amountIdr: '1', currency: 'IDR' };
+    await db.query("UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='a'");
+    for (const reason of ['balance_overflow', 'late']) {
+      if (reason === 'late') time = Date.parse(order.expiresAt) + 1;
+      const deliveries = await Promise.all(Array.from({length: 4}, () => post('confirmations', event)));
+      assert.deepEqual(deliveries.map(r => r.statusCode), [409,409,409,409]);
+      assert.equal((await db.query('SELECT count(*) FROM payment_reconciliation WHERE order_id=$1 AND reason=$2', [order.id, reason])).rows[0].count, '1');
+    }
+    assert.equal((await db.query('SELECT status FROM payment_order WHERE id=$1', [order.id])).rows[0].status, 'pending');
+    assert.equal((await db.query("SELECT credits FROM customer_balance WHERE user_id='a'")).rows[0].credits, '9223372036854775807');
+    assert.equal((await db.query("SELECT count(*) FROM billing_ledger WHERE kind='funding'")).rows[0].count, '0');
+  } finally { await app.close(); }
 });
