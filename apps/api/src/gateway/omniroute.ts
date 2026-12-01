@@ -73,6 +73,7 @@ function completionURL(baseURL: string): string {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error('Invalid OmniRoute base URL');
   }
+  if (url.protocol === 'http:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)) throw new Error('Use HTTPS for a non-loopback OmniRoute endpoint');
   const path = url.pathname.replace(/\/+$/, '');
   if (path.endsWith('/chat/completions')) url.pathname = path;
   else if (path.endsWith('/v1')) url.pathname = `${path}/chat/completions`;

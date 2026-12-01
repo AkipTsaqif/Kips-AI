@@ -34,7 +34,7 @@ $env:KIPS_LOCAL_PORT = '4178'
 docker compose up --build
 ```
 
-Leave that terminal running and open `http://127.0.0.1:4178`. The local password is used by the fixture setup for local accounts; the auth secret signs local sessions. Keep both values in the terminal environment for the lifetime of the stack. They are required: Compose fails before starting the app when either is missing.
+Leave that terminal running and open `http://127.0.0.1:4178`. The local password is used by the fixture setup for local accounts; the auth secret signs local sessions. Keep these values across restarts of the same volume. Re-generating the environment values does not reset the passwords already stored for the seeded accounts. They are required: Compose fails before starting the app when either is missing.
 
 To use another **loopback host port**, change only `KIPS_LOCAL_PORT`; the container remains on port `4178`:
 

@@ -1,0 +1,81 @@
+// Local rehearsal only. The production server is intentionally a separate entrypoint.
+import pg from 'pg';
+import { readFile, readdir } from 'node:fs/promises';
+import { createApp } from '../../apps/api/src/app.js';
+import { createAuth } from '../../apps/api/src/auth/auth.js';
+import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
+
+type LocalOptions = { databaseURL: string; origin: string; host: string; port: number; password: string; authSecret: string };
+const root = new URL('../../', import.meta.url);
+const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay'];
+
+async function prepare(db: pg.Pool) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('kips-local-bootstrap',0))");
+    const marked = await client.query("SELECT to_regclass('public.kips_local_rehearsal') AS marker");
+    if (!marked.rows[0].marker) {
+      const objects = await client.query("SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace LIMIT 1");
+      if (objects.rowCount) throw new Error('Refusing a nonempty database without the local rehearsal marker');
+      for (const name of migrations) await client.query(await readFile(new URL(`db/migrations/${name}.sql`, root), 'utf8'));
+      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (6)");
+    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=6')).rowCount) throw new Error('Unsupported rehearsal database version');
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}
+
+function upstream() {
+  if (!process.env.KIPS_LOCAL_MODEL_MODE || process.env.KIPS_LOCAL_MODEL_MODE === 'fixture') return undefined;
+  if (process.env.KIPS_LOCAL_MODEL_MODE !== 'omniroute') throw new Error('Unknown local model mode');
+  const baseURL = process.env.KIPS_OMNI_BASE_URL, model = process.env.KIPS_OMNI_MODEL, apiKey = process.env.KIPS_OMNI_API_KEY;
+  const inputBound = Number(process.env.KIPS_OMNI_INPUT_BOUND), outputBound = Number(process.env.KIPS_OMNI_OUTPUT_BOUND);
+  if (!baseURL || !model || !apiKey || !Number.isSafeInteger(inputBound) || inputBound < 1 || !Number.isSafeInteger(outputBound) || outputBound < 1) throw new Error('OmniRoute requires an explicit URL, key, model and positive token bounds');
+  return { baseURL, model, apiKey, inputBound, outputBound };
+}
+
+export async function startLocalPortal(options: LocalOptions) {
+  const { host, origin, password, authSecret, port } = options;
+  const url = new URL(origin), databaseURL = new URL(options.databaseURL);
+  if (url.origin !== origin || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !['0.0.0.0','127.0.0.1'].includes(host)) throw new Error('Expected a loopback browser origin');
+  if (!['postgres:', 'postgresql:'].includes(databaseURL.protocol) || !['127.0.0.1','db'].includes(databaseURL.hostname) || databaseURL.search || databaseURL.hash) throw new Error('Expected a local rehearsal database');
+  if (host === '0.0.0.0' && databaseURL.hostname !== 'db') throw new Error('Only the private Compose service may use a container bind');
+  if (password.length < 12 || authSecret.length < 32) throw new Error('Use a local password of at least 12 characters and an auth secret of at least 32');
+  const omniRoute = upstream();
+  const web = new URL('dist/web/', root);
+  const html = await readFile(new URL('index.html', web));
+  const assets = await readdir(new URL('assets/', web));
+  const db = new pg.Pool({ connectionString: options.databaseURL });
+  let app: ReturnType<typeof createApp> | undefined;
+  try {
+    await prepare(db);
+    const verification = new Map<string,string>();
+    const demoEmails = ['owner@local.invalid','customer@local.invalid'];
+    const auth = createAuth(db, origin, authSecret, {clientId:'fixture',clientSecret:'fixture'}, {async send(to,_subject,url) { if (demoEmails.includes(to)) verification.set(to,url); }});
+    async function account(email:string, name:string) {
+      const existing = await db.query('SELECT id FROM "user" WHERE email=$1', [email]);
+      if (existing.rowCount) return String(existing.rows[0].id);
+      const signup = await auth.api.signUpEmail({body:{name,email,password}});
+      const token = new URL(verification.get(email)!).searchParams.get('token')!;
+      await auth.api.verifyEmail({query:{token}}); verification.delete(email);
+      return signup.user.id;
+    }
+    const ownerAccountId = await account(demoEmails[0], 'Local owner');
+    await account(demoEmails[1], 'Local customer');
+    await db.query('INSERT INTO billing_price(model,multiplier,owner_id) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM billing_price WHERE model=$1)', [omniRoute?.model ?? 'fixture-enabled', omniRoute ? 1000 : 1000000, ownerAccountId]);
+    app = createApp({auth,database:db,baseURL:origin,ownerAccountId,omniRoute, payments:{minIdr:1000,maxIdr:100000,presets:[10000,50000],creditsPerIdr:1000n,manualShopeePay:{staticPayload:SYNTHETIC_MERCHANT_QRIS}}});
+    app.addHook('onRequest', async (req,reply) => {
+      if (req.headers.host !== url.host) return reply.code(403).send({error:'Use the printed loopback URL'});
+      if (['/api/auth/sign-in/social','/api/auth/link-social'].includes(req.url.split('?')[0])) return reply.code(503).send({error:'Google login is disabled in local rehearsal'});
+    });
+    for (const path of ['/','/owner/pricing','/owner/payments','/reset']) app.get(path, (_r,reply) => reply.type('text/html; charset=utf-8').send(html));
+    for (const name of assets) {
+      if (!/^[\w.-]+\.(js|css)$/.test(name)) continue;
+      const bytes = await readFile(new URL(`assets/${name}`,web));
+      app.get(`/assets/${name}`, (_r,reply) => reply.type(name.endsWith('.js')?'application/javascript':'text/css').send(bytes));
+    }
+    await app.listen({host,port});
+    const server = app;
+    return { async close() { try { await server.close(); } finally { await db.end(); } } };
+  } catch (e) { try { await app?.close(); } finally { await db.end(); } throw e; }
+}

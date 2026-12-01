@@ -8,3 +8,8 @@ playwright-report
 .env
 .env.*
 *.log
+
+.pi
+*.dump
+*.pem
+*.key

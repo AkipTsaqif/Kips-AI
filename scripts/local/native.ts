@@ -109,7 +109,7 @@ function appendOutput(current: string, next: Buffer | string): string {
 
 let activeChild: ChildProcess | undefined;
 
-function runCommand(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<CommandResult> {
+function runCommand(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; detachedOutput?: boolean } = {}): Promise<CommandResult> {
   return new Promise((resolveCommand, rejectCommand) => {
     let stdout = '';
     let stderr = '';
@@ -123,7 +123,7 @@ function runCommand(command: string, args: string[], options: { cwd?: string; en
         env: options.env ?? process.env,
         shell: false,
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: options.detachedOutput ? 'ignore' : ['ignore', 'pipe', 'pipe'],
       });
     } catch (error) {
       rejectCommand(error);
@@ -279,7 +279,7 @@ async function startPostgres(
     '-w',
     '-t', '30',
     'start',
-  ], { timeoutMs: COMMAND_TIMEOUT_MS });
+  ], { timeoutMs: COMMAND_TIMEOUT_MS, detachedOutput: true });
   const databaseURL = `postgresql://${encodeURIComponent(databaseUser)}:${encodeURIComponent(password)}@${LOOPBACK}:${dbPort}/postgres`;
   if (start.code !== 0) throw commandFailure('pg_ctl start', start, await tailFile(cluster.log));
   return { databaseURL, startAttempted: true };
@@ -287,6 +287,7 @@ async function startPostgres(
 
 async function stopPostgres(binaries: NativeBinaries, cluster: OwnedCluster, startAttempted: boolean): Promise<void> {
   if (!startAttempted) return;
+  await verifyOwnedRoot(cluster);
   const status = await runCommand(binaries.pgCtl, ['-D', cluster.data, '-s', 'status'], { timeoutMs: 10_000 });
   if (status.code !== 0) return;
   const stop = await runCommand(binaries.pgCtl, [
@@ -316,12 +317,12 @@ async function verifyDatabase(
         const result = await database.query<{ data_directory: string; server_port: number; server_address: string; current_user: string; current_database: string }>(
           `SELECT current_setting('data_directory') AS data_directory,
                   inet_server_port() AS server_port,
-                  inet_server_addr()::text AS server_address,
+                  host(inet_server_addr()) AS server_address,
                   current_user,
                   current_database()`,
         );
         const row = result.rows[0];
-        if (!row || !samePath(row.data_directory, expectedData)) throw new Error('connected PostgreSQL data directory does not belong to this runner');
+        if (!row || !samePath(await realpath(row.data_directory), expectedData)) throw new Error('connected PostgreSQL data directory does not belong to this runner');
         if (Number(row.server_port) !== dbPort || row.server_address !== LOOPBACK) throw new Error('PostgreSQL is not bound to the runner loopback address and port');
         if (row.current_user !== databaseUser || row.current_database !== 'postgres') throw new Error('connected PostgreSQL identity did not match the fresh cluster');
         return;
@@ -427,15 +428,8 @@ async function main(): Promise<void> {
   const onSignal = () => {
     if (!active) return;
     active = false;
-    if (activeChild) activeChild.kill();
-    void cleanup().then(
-      () => stopResolve?.(),
-      error => {
-        console.error(redact(errorText(error), [password, authSecret]));
-        process.exitCode = 1;
-        stopResolve?.();
-      },
-    );
+    // Let bounded startup finish, then tear down exactly once in finally.
+    stopResolve?.();
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
@@ -445,7 +439,8 @@ async function main(): Promise<void> {
     // command is interrupted after PostgreSQL has spawned, cleanup still uses
     // this exact cluster directory to verify and stop only our server.
     postgresStartAttempted = true;
-    const started = await startPostgres(binaries, cluster, dbPort, databaseUser, password);
+    const started = await startPostgres(binaries, cluster, dbPort, databaseUser, randomBytes(32).toString('hex'));
+    if (!active) return;
     databaseURL = started.databaseURL;
     postgresStartAttempted = started.startAttempted;
     await verifyDatabase(databaseURL, cluster, dbPort, databaseUser);
@@ -464,7 +459,7 @@ async function main(): Promise<void> {
     console.log(`Local portal: ${origin}`);
     console.log('Owner email: owner@local.invalid');
     console.log('Customer email: customer@local.invalid');
-    console.log(`Temporary password for both: ${password}`);
+    if (!smokeMode) console.log(`Temporary password for both: ${password}`);
     console.log(`Native PostgreSQL binaries: ${binaries.binDir}`);
     console.log(`Owned PostgreSQL cluster: ${cluster.root}`);
     console.log(`Checks: fresh cluster verified at ${cluster.data}; loopback database port ${dbPort}; portal server retained by startLocalPortal.`);

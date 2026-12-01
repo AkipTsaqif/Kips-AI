@@ -4,5 +4,5 @@
     "strict": true, "noEmit": true, "skipLibCheck": true, "jsx": "react-jsx",
     "types": ["node"], "allowSyntheticDefaultImports": true
   },
-  "include": ["apps/**/*.ts", "apps/**/*.tsx", "tests/**/*.ts"]
+  "include": ["apps/**/*.ts", "apps/**/*.tsx", "tests/**/*.ts", "scripts/local/**/*.ts"]
 }
