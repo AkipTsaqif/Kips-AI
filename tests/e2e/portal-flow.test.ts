@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict';
+import { request as httpRequest, createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import pg from 'pg';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { createAuth } from '../../apps/api/src/auth/auth.js';
+import { createApp } from '../../apps/api/src/app.js';
+
+type Confirmation = { provider: string; orderId: string; amountIdr: string; currency: string };
+type Fixture = Awaited<ReturnType<typeof setupFixture>>;
+
+test('real backend customer portal flow stays private across accounts', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const fixture = await setupFixture();
+  const staticRoot = fileURLToPath(new URL('../../dist/web/', import.meta.url));
+  let uiServer: Server | undefined;
+  let app: ReturnType<typeof createApp> | undefined;
+  let apiTarget: string | undefined;
+  let contextA: BrowserContext | undefined;
+  let contextB: BrowserContext | undefined;
+  let confirmed: Confirmation | null = null;
+
+  try {
+    // The UI server owns the browser origin. API requests are proxied through it,
+    // so Better Auth, cookies, and all portal fetches remain same-origin.
+    const ui = await startUiServer(staticRoot, () => apiTarget);
+    uiServer = ui.server;
+    const uiOrigin = ui.origin;
+    const auth = createAuth(
+      fixture.database,
+      uiOrigin,
+      'local-test-secret-at-least-thirty-two-characters-long',
+      { clientId: 'fixture', clientSecret: 'fixture' },
+      { async send(to, subject, url) { fixture.messages.push({ to, subject, url }); } },
+    );
+
+    app = createApp({
+      auth,
+      database: fixture.database,
+      baseURL: uiOrigin,
+      payments: {
+        minIdr: 10,
+        maxIdr: 100,
+        creditsPerIdr: 1_000_000n,
+        presets: [10],
+        gateway: {
+          provider: 'test',
+          instructions: async () => 'test-only:QR',
+          // Private test-only adapter: HTTP input cannot manufacture a verified event.
+          verify: async () => confirmed,
+        },
+      },
+      streamSource: async function* (_outputCap, signal) {
+        yield 'Hello';
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      },
+    });
+    apiTarget = await app.listen({ host: '127.0.0.1', port: 0 });
+
+    contextA = await browser.newContext({ viewport: { width: 375, height: 812 } });
+    contextB = await browser.newContext({ viewport: { width: 375, height: 812 } });
+    const pageA = await contextA.newPage();
+    const pageB = await contextB.newPage();
+
+    await registerAndSignIn(pageA, uiOrigin, fixture, 'a@example.test');
+    const aUserId = await userId(fixture, 'a@example.test');
+    await fixture.database.query("INSERT INTO billing_price (model,multiplier,owner_id) VALUES ('fixture-enabled',1000000,$1)", [aUserId]);
+    await registerAndSignIn(pageB, uiOrigin, fixture, 'b@example.test');
+
+    // A creates a real order through the portal and sees the backend-generated QR.
+    await expect(pageA.getByRole('heading', { name: 'Balance and top-up' })).toBeVisible();
+    await pageA.getByRole('button', { name: '10 IDR', exact: true }).click();
+    await pageA.getByRole('button', { name: 'Get quote', exact: true }).click();
+    await pageA.getByRole('button', { name: 'Create payment', exact: true }).click();
+    const pendingPayment = pageA.getByText(/^Payment [^:]+: pending/);
+    await expect(pendingPayment).toBeVisible();
+    await expect(pageA.locator('svg[role="img"]')).toBeVisible();
+    const paymentLine = await pendingPayment.textContent();
+    const orderId = /^Payment ([^:]+):/.exec(paymentLine ?? '')?.[1];
+    assert.ok(orderId, 'portal did not render an order id');
+
+    // The UI made the order; only the private adapter can make the confirmation valid.
+    confirmed = { provider: 'test', orderId, amountIdr: '10', currency: 'IDR' };
+    const confirmationResponses = await Promise.all([
+      fetch(`${uiOrigin}/api/payments/confirmations`, { method: 'POST', headers: { origin: uiOrigin, 'content-type': 'application/json' }, body: '{}' }),
+      fetch(`${uiOrigin}/api/payments/confirmations`, { method: 'POST', headers: { origin: uiOrigin, 'content-type': 'application/json' }, body: '{}' }),
+    ]);
+    confirmed = null;
+    assert.deepEqual(confirmationResponses.map(response => response.status), [200, 200]);
+
+    await pageA.getByRole('button', { name: 'Refresh payment', exact: true }).click();
+    await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: paid`))).toBeVisible();
+    await expect(pageA.getByText(/^Available credits: 10$/)).toBeVisible();
+
+    // Key creation is real; the secret is then used against the real gateway in this context.
+    const keysSectionA = section(pageA, 'API keys');
+    await keysSectionA.getByRole('button', { name: 'Create key', exact: true }).click();
+    const secret = await keysSectionA.locator('[role="status"]').filter({ hasText: 'New key (shown once)' }).locator('code').textContent();
+    assert.ok(secret);
+    assert.match(secret, /^kips_[A-Za-z0-9_-]{43}$/);
+    const keyId = await keysSectionA.locator('ul li code').first().textContent();
+    assert.ok(keyId, 'created key was not listed');
+
+    const completed = await pageA.evaluate(async (key) => {
+      const response = await fetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'fixture-enabled', messages: [{ role: 'user', content: 'hello' }] }),
+      });
+      return { status: response.status, body: await response.json() as { usage?: { total_tokens?: number } } };
+    }, secret);
+    assert.equal(completed.status, 200);
+    assert.equal(completed.body.usage?.total_tokens, 5);
+
+    await pageA.reload();
+    await expect(pageA.getByText(/^Available credits: 5$/)).toBeVisible();
+    await expect(pageA.locator('li.record')).toHaveCount(1);
+
+    const interrupted = await pageA.evaluate(async (key) => {
+      const controller = new AbortController();
+      const response = await fetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'fixture-enabled', messages: [{ role: 'user', content: 'interrupt' }], stream: true }),
+        signal: controller.signal,
+      });
+      if (!response.body) throw new Error('stream body missing');
+      const reader = response.body.getReader();
+      const first = await reader.read();
+      controller.abort();
+      try { await reader.cancel(); } catch { /* the browser may report the abort while cancelling */ }
+      return { status: response.status, firstDone: first.done };
+    }, secret);
+    assert.equal(interrupted.status, 200);
+    assert.equal(interrupted.firstDone, false);
+
+    await expect.poll(async () => pageA.evaluate(async () => {
+      const response = await fetch('/api/history/calls?limit=20');
+      const body = await response.json() as { items?: { status?: string }[] };
+      return body.items?.[0]?.status ?? null;
+    }), { timeout: 10_000 }).toBe('interrupted');
+
+    await pageA.reload();
+    await expect(pageA.getByText(/^Available credits: 5$/)).toBeVisible();
+    const recordsA = pageA.locator('li.record');
+    await expect(recordsA).toHaveCount(2);
+    const interruptedRecord = recordsA.filter({ hasText: 'interrupted' }).first();
+    const completedRecord = recordsA.filter({ hasText: 'completed' }).first();
+    await expect(interruptedRecord.locator('dd').nth(4)).toHaveText('0');
+    await expect(interruptedRecord.locator('dd').nth(5)).toHaveText('Unavailable');
+    await expect(completedRecord.locator('dd').nth(4)).toHaveText('5');
+
+    const completedRequestId = await completedRecord.locator('dd').nth(0).textContent();
+    assert.ok(completedRequestId);
+    const ledger = await fixture.database.query('SELECT id,kind,amount FROM billing_ledger WHERE user_id=$1 ORDER BY amount DESC', [aUserId]);
+    assert.deepEqual(ledger.rows.map(row => [row.kind, row.amount]), [['funding', '10000000'], ['charge', '-5000000']]);
+    assert.equal(await completedRecord.locator('dd').nth(5).textContent(), ledger.rows[1].id);
+
+    // Reload B after A's records exist so a broken global list cannot pass from an early empty load.
+    await pageB.reload();
+    await expect(pageB.getByText(/^Available credits: 0$/)).toBeVisible();
+    // B is isolated both in a separate browser context and when A's page switches accounts.
+    const keysSectionB = section(pageB, 'API keys');
+    const paymentsSectionB = section(pageB, 'Balance and top-up');
+    const historySectionB = section(pageB, 'Call history');
+    await expect(keysSectionB.locator('ul li')).toHaveCount(0);
+    await expect(paymentsSectionB.locator('li')).toHaveCount(0);
+    await expect(historySectionB.locator('li.record')).toHaveCount(0);
+    await expect(pageB.getByText(keyId, { exact: true })).toHaveCount(0);
+    await expect(pageB.getByText(orderId, { exact: false })).toHaveCount(0);
+    await expect(pageB.getByText(completedRequestId, { exact: true })).toHaveCount(0);
+
+    await pageA.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(pageA.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+    await signIn(pageA, uiOrigin, 'b@example.test');
+    await expect(pageA.getByText('b@example.test', { exact: false })).toBeVisible();
+    await expect(pageA.getByText(/^Available credits: 0$/)).toBeVisible();
+    await expect(section(pageA, 'API keys').locator('ul li')).toHaveCount(0);
+    await expect(section(pageA, 'Balance and top-up').locator('li')).toHaveCount(0);
+    await expect(section(pageA, 'Call history').locator('li.record')).toHaveCount(0);
+    await expect(pageA.getByText(keyId, { exact: true })).toHaveCount(0);
+    await expect(pageA.getByText(orderId, { exact: false })).toHaveCount(0);
+    await expect(pageA.getByText(completedRequestId, { exact: true })).toHaveCount(0);
+  } finally {
+    await contextA?.close();
+    await contextB?.close();
+    await app?.close();
+    if (uiServer) await closeServer(uiServer);
+    await fixture.database.end();
+  }
+});
+
+async function setupFixture() {
+  const connectionString = process.env.TEST_DATABASE_URL;
+  if (!connectionString) throw new Error('TEST_DATABASE_URL must point to a fresh disposable database');
+  const database = new pg.Pool({ connectionString });
+  try {
+    const existing = await database.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
+    if (existing.rowCount) throw new Error('Test database is not empty');
+    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql']) {
+      await database.query(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
+    }
+    return { database, messages: [] as { to: string; subject: string; url: string }[] };
+  } catch (error) {
+    await database.end();
+    throw error;
+  }
+}
+
+function section(page: Page, heading: string) {
+  return page.locator('section').filter({ has: page.getByRole('heading', { name: heading, exact: true }) });
+}
+
+async function registerAndSignIn(page: Page, origin: string, fixture: Fixture, email: string) {
+  await page.goto(`${origin}/`);
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.getByLabel('Name', { exact: true }).fill(email);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password-123');
+  await page.locator('form').getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Check your email');
+  const mail = await waitForMail(fixture, email);
+  const verification = new URL(mail.url);
+  const verificationResponse = await page.request.get(`${origin}${verification.pathname}${verification.search}`, { maxRedirects: 0 });
+  assert.ok(verificationResponse.ok() || verificationResponse.status() === 302);
+  await signIn(page, origin, email);
+}
+
+async function signIn(page: Page, origin: string, email: string) {
+  await page.goto(`${origin}/`);
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password-123');
+  await page.locator('form').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText(email, { exact: false })).toBeVisible();
+}
+
+async function waitForMail(fixture: Fixture, email: string) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const mail = fixture.messages.find(item => item.to === email);
+    if (mail) return mail;
+    await delay(10);
+  }
+  throw new Error(`verification mail was not sent to ${email}`);
+}
+
+async function userId(fixture: Fixture, email: string) {
+  const result = await fixture.database.query('SELECT id FROM "user" WHERE email=$1', [email]);
+  assert.equal(result.rowCount, 1);
+  return result.rows[0].id as string;
+}
+
+async function startUiServer(root: string, api: () => string | undefined) {
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+    if (path.startsWith('/api/') || path.startsWith('/v1/')) {
+      proxyApi(request, response, api());
+      return;
+    }
+    void serveAsset(root, path, response);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    await closeServer(server);
+    throw new Error('UI server did not expose a local address');
+  }
+  return { server, origin: `http://127.0.0.1:${address.port}` };
+}
+
+function proxyApi(request: IncomingMessage, response: ServerResponse, targetOrigin: string | undefined) {
+  if (!targetOrigin) { response.writeHead(503); response.end(); return; }
+  const target = new URL(request.url ?? '/', targetOrigin);
+  const headers = { ...request.headers, host: target.host };
+  const upstream = httpRequest(target, { method: request.method, headers }, upstreamResponse => {
+    response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);
+    upstreamResponse.pipe(response);
+  });
+  let upstreamFinished = false;
+  upstream.once('close', () => { upstreamFinished = true; });
+  response.once('close', () => { if (!upstreamFinished) upstream.destroy(); });
+  upstream.once('error', () => { if (!response.headersSent) response.writeHead(502); response.end(); });
+  request.pipe(upstream);
+}
+
+async function serveAsset(root: string, path: string, response: ServerResponse) {
+  const file = path === '/' || path === '/reset' || path === '/owner/pricing'
+    ? join(root, 'index.html')
+    : path.startsWith('/assets/') ? join(root, normalize(path.slice(1))) : null;
+  if (!file || !normalize(file).startsWith(normalize(root))) { response.writeHead(404); response.end(); return; }
+  try {
+    const content = await readFile(file);
+    const type = file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8';
+    response.writeHead(200, { 'content-type': type });
+    response.end(content);
+  } catch {
+    response.writeHead(404);
+    response.end();
+  }
+}
+
+async function closeServer(server: Server) {
+  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
