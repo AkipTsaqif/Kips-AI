@@ -26,6 +26,26 @@ async function register(email: string) {
 test('verification, reset, session keys, isolation and revocation', async () => {
   const alice = await register('alice@example.test');
   const bob = await register('bob@example.test');
+  const ownerId = (await f.database.query('SELECT id FROM "user" WHERE email = $1', ['alice@example.test'])).rows[0].id as string;
+  const ownerApp = (await import('../../apps/api/src/app.js')).createApp({ auth: f.auth, database: f.database, baseURL: 'http://127.0.0.1:3000', ownerAccountId: ownerId });
+  const ownerRoot = await ownerApp.listen({ host: '127.0.0.1', port: 0 });
+  try {
+    assert.equal((await fetch(`${ownerRoot}/api/owner/prices`)).status, 401);
+    assert.equal((await fetch(`${ownerRoot}/api/owner/prices`, { headers: { cookie: bob } })).status, 403);
+    const priceBody = JSON.stringify({ model: 'fixture-enabled', multiplier: '1.25' });
+    assert.equal((await fetch(`${ownerRoot}/api/owner/prices`, { method: 'POST', headers: { cookie: alice, 'content-type': 'application/json' }, body: priceBody })).status, 403);
+    assert.equal((await fetch(`${ownerRoot}/api/owner/prices`, { method: 'POST', headers: { cookie: bob, origin: 'http://127.0.0.1:3000', 'content-type': 'application/json' }, body: priceBody })).status, 403);
+    assert.equal((await fetch(`${ownerRoot}/api/owner/prices`, { method: 'POST', headers: { cookie: alice, origin: 'http://127.0.0.1:3000', 'content-type': 'application/json' }, body: priceBody })).status, 201);
+    const prices = await (await fetch(`${ownerRoot}/api/owner/prices`, { headers: { cookie: alice } })).json() as { multiplier: string }[];
+    assert.equal(prices[0].multiplier, '1.25');
+    const sendPrice = (multiplier: string) => fetch(`${ownerRoot}/api/owner/prices`, { method: 'POST', headers: { cookie: alice, origin: 'http://127.0.0.1:3000', 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture-enabled', multiplier }) });
+    assert.equal((await sendPrice('1844674407370.955161')).status, 201);
+    assert.equal((await sendPrice('1844674407370.955162')).status, 400);
+    const versions = await (await fetch(`${ownerRoot}/api/owner/prices`, { headers: { cookie: alice } })).json() as { multiplier: string }[];
+    assert.equal(versions.length, 2);
+    assert.equal(versions[0].multiplier, '1844674407370.955161');
+    assert.equal((await sendPrice('1.25')).status, 201);
+  } finally { await ownerApp.close(); }
   assert.equal((await fetch(`${root}/api/keys`)).status, 401);
   assert.equal((await post('/api/keys', {})).status, 401);
   assert.equal((await fetch(`${root}/api/keys`, { method: 'POST', headers: { cookie: alice } })).status, 403);
@@ -47,7 +67,7 @@ test('verification, reset, session keys, isolation and revocation', async () => 
   for (const path of ['/v1/models', '/v1/chat/completions']) {
     const opts = path.endsWith('models') ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture-enabled', messages: [{ role: 'user', content: 'hi' }] }) };
     assert.equal((await fetch(root + path, opts)).status, 401);
-    assert.equal((await fetch(root + path, { ...opts, headers: { ...opts.headers, authorization: `Bearer ${key}` } })).status, 200);
+    assert.equal((await fetch(root + path, { ...opts, headers: { ...opts.headers, authorization: `Bearer ${key}` } })).status, path.endsWith('models') ? 200 : 402);
   }
   assert.equal((await fetch(`${root}/api/keys/${id}`, { method: 'DELETE', headers: { cookie: alice, origin: 'http://127.0.0.1:3000' } })).status, 204);
   for (const path of ['/v1/models', '/v1/chat/completions']) {

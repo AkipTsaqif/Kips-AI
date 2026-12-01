@@ -9,8 +9,11 @@
     "typecheck": "tsc --noEmit",
     "test:contract": "sh tests/scripts/disposable-db.sh contract",
     "build": "vite build --config apps/web/vite.config.ts",
-    "test": "npm run test:identity && npm run test:contract",
-    "test:identity": "sh tests/scripts/disposable-db.sh identity"
+    "test": "npm run test:identity && npm run test:contract && npm run test:billing",
+    "test:billing": "npx tsx --test tests/billing/fixed.test.ts && sh tests/scripts/disposable-db.sh billing",
+    "test:identity": "sh tests/scripts/disposable-db.sh identity",
+    "local:pricing": "sh tests/scripts/local-pricing.sh",
+    "test:browser:pricing": "sh tests/scripts/browser-pricing.sh"
   },
   "dependencies": {
     "@tailwindcss/vite": "4.3.3",
@@ -24,6 +27,7 @@
     "tailwindcss": "4.3.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "26.6.5",
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",

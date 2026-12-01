@@ -17,8 +17,9 @@ export function createKeyStore(db: Pool) {
       return (await db.query('UPDATE api_key SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL', [id, userId])).rowCount === 1;
     },
     async authenticate(key: string) {
-      if (!/^kips_[A-Za-z0-9_-]{43}$/.test(key)) return false;
-      return (await db.query('SELECT 1 FROM api_key WHERE digest = $1 AND revoked_at IS NULL', [digest(key)])).rowCount === 1;
+      if (!/^kips_[A-Za-z0-9_-]{43}$/.test(key)) return null;
+      const result = await db.query('SELECT user_id FROM api_key WHERE digest = $1 AND revoked_at IS NULL', [digest(key)]);
+      return result.rows[0]?.user_id as string | undefined;
     },
   };
 }

@@ -11,10 +11,11 @@ export async function setup() {
   const existing = await database.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
   if (existing.rowCount) throw new Error('Test database is not empty');
   await database.query(await readFile('db/migrations/001_identity.sql', 'utf8'));
+  await database.query(await readFile('db/migrations/002_billing.sql', 'utf8'));
   const messages: { to: string; subject: string; url: string }[] = [];
   const baseURL = 'http://127.0.0.1:3000';
   const auth = createAuth(database, baseURL, 'local-test-secret-at-least-thirty-two-characters-long', { clientId: 'fixture', clientSecret: 'fixture' }, { async send(to, subject, url) { messages.push({ to, subject, url }); } });
   const keys = createKeyStore(database);
-  const createTestApp = (streamSource?: () => AsyncGenerator<string>) => createApp({ auth, database, baseURL, streamSource });
+  const createTestApp = (streamSource?: (outputCap: number) => AsyncGenerator<string>) => createApp({ auth, database, baseURL, streamSource });
   return { database, auth, keys, messages, createTestApp };
 }
