@@ -17,4 +17,13 @@
   .record dl { @apply grid grid-cols-1 gap-x-3 sm:grid-cols-2; }
   .record dt { @apply font-semibold; }
   .record dd { @apply break-all; }
+  .section-heading { @apply flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between; }
+  .claim-summary { @apply grid gap-4 lg:grid-cols-[1fr_20rem]; }
+  .owner-approval-form fieldset { @apply space-y-3 rounded border border-slate-300 p-3; }
+  .owner-approval-form legend { @apply px-1 font-semibold; }
+  .payment-order { @apply space-y-3 rounded border border-slate-300 p-3; }
+  .manual-payment { @apply space-y-3 rounded border border-amber-300 bg-amber-50 p-3; }
+  .notice { @apply rounded border p-3; }
+  .notice-warning { @apply border-amber-300 bg-amber-50 text-amber-950; }
 }
+
