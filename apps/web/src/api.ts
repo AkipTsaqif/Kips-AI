@@ -1,0 +1,46 @@
+export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
+export type Key = { id: string; created_at: string; revoked_at: string | null };
+export type Call = { requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
+export type Order = { id: string; status: string; amountIdr: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null };
+export type Page<T> = { items: T[]; nextCursor: string | null };
+
+let sessionGeneration = 0;
+
+export function advanceSessionGeneration() { return ++sessionGeneration; }
+export function currentSessionGeneration() { return sessionGeneration; }
+
+async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+  const generation = sessionGeneration;
+  const response = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (response.status === 401 && path !== '/api/auth/get-session' && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('portal:unauthorized', { detail: generation }));
+  }
+  if (!response.ok) throw new Error(`Request failed (${response.status}). Please try again.`);
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+const page = (path: string, cursor?: string) => `${path}?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+
+export const api = {
+  session: () => request<Session>('/api/auth/get-session'),
+  auth: <T = unknown>(action: string, body: object) => request<T>(`/api/auth/${action}`, 'POST', body),
+  keys: () => request<Key[]>('/api/keys'),
+  createKey: () => request<{ id: string; key: string }>('/api/keys', 'POST', {}),
+  revokeKey: (id: string) => request<void>(`/api/keys/${encodeURIComponent(id)}`, 'DELETE'),
+  balance: () => request<{ availableCredits: string }>('/api/balance'),
+  options: () => request<{ presetAmountsIdr: number[]; minAmountIdr: number; maxAmountIdr: number }>('/api/payments/options'),
+  quote: (amountIdr: number) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr }),
+  createOrder: (quoteId: string) => request<Order>('/api/payments/orders', 'POST', { quoteId }),
+  order: (id: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}`),
+  orders: (cursor?: string) => request<Page<Order>>(page('/api/payments/orders', cursor)),
+  calls: (cursor?: string) => request<Page<Call>>(page('/api/history/calls', cursor)),
+};
+
+export function isCurrentSessionGeneration(generation: number) { return generation === sessionGeneration; }

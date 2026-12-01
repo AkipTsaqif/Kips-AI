@@ -16,7 +16,9 @@
     "test:identity": "sh tests/scripts/disposable-db.sh identity",
     "local:pricing": "sh tests/scripts/local-pricing.sh",
     "test:browser:pricing": "sh tests/scripts/browser-pricing.sh",
-    "test:gateway": "npx tsx --test tests/gateway/limits.test.ts && sh tests/scripts/disposable-db.sh gateway"
+    "test:gateway": "npx tsx --test tests/gateway/limits.test.ts && sh tests/scripts/disposable-db.sh gateway",
+    "test:portal:client": "tsx --test tests/portal/api.test.ts",
+    "test:portal:browser": "npm run build && playwright test --config tests/portal/playwright.config.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "4.3.3",
@@ -27,7 +29,8 @@
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tailwindcss": "4.3.3"
+    "tailwindcss": "4.3.3",
+    "qrcode.react": "^4.2.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
