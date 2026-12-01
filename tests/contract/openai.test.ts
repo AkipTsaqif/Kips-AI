@@ -3,23 +3,28 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import OpenAI from 'openai';
-import { createApp } from '../../apps/api/src/app.js';
+import { setup } from '../helpers/setup.js';
 import { usage } from '../../apps/api/src/fixture.js';
 
-const app = createApp();
+const fixture = await setup();
+const user = await fixture.auth.api.signUpEmail({ body: { name: 'Contract', email: 'contract@example.test', password: 'test-password-123' } });
+const verification = new URL(fixture.messages[0].url);
+await fixture.auth.api.verifyEmail({ query: { token: verification.searchParams.get('token')! } });
+const { key } = await fixture.keys.create(user.user.id);
+const app = fixture.createTestApp();
 let baseURL: string;
 let client: OpenAI;
 const body = { model: 'fixture-enabled', messages: [{ role: 'user' as const, content: 'Hi' }] };
 
 before(async () => {
   baseURL = `${await app.listen({ host: '127.0.0.1', port: 0 })}/v1`;
-  client = new OpenAI({ apiKey: 'local-test', baseURL });
+  client = new OpenAI({ apiKey: key, baseURL });
 });
-after(async () => { await app.close(); });
+after(async () => { await app.close(); await fixture.database.end(); });
 
 async function rawStream(url: string, includeUsage: boolean) {
   const response = await fetch(`${url}/chat/completions`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({ ...body, stream: true, ...(includeUsage ? { stream_options: { include_usage: true } } : {}) }),
   });
   assert.match(response.headers.get('content-type')!, /^text\/event-stream/);
@@ -49,7 +54,7 @@ test('returns validated buffered JSON and usage', async () => {
     { ...body, stream_options: { include_usage: true } },
     { ...body, stream: true, stream_options: { include_usage: 'true' } },
   ]) {
-    const response = await fetch(`${baseURL}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(invalid) });
+    const response = await fetch(`${baseURL}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(invalid) });
     assert.equal(response.status, 400);
   }
 });
@@ -78,7 +83,7 @@ test('default fixture streams with and without usage and ends with the sentinel'
 });
 
 test('empty stream identifies assistant before ending', async () => {
-  const emptyApp = createApp(async function* () {});
+  const emptyApp = fixture.createTestApp(async function* () {});
   try {
     const url = `${await emptyApp.listen({ host: '127.0.0.1', port: 0 })}/v1`;
     const chunks = await rawStream(url, true);
@@ -94,7 +99,7 @@ test('streams incrementally before the upstream finishes', { timeout: 5000 }, as
   let entered!: () => void;
   const waiting = new Promise<void>((resolve) => { entered = resolve; });
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const gatedApp = createApp(async function* () {
+  const gatedApp = fixture.createTestApp(async function* () {
     yield 'Hello';
     entered();
     await gate;
@@ -104,7 +109,7 @@ test('streams incrementally before the upstream finishes', { timeout: 5000 }, as
   const timeout = setTimeout(() => { controller.abort(); release(); }, 3000);
   try {
     const url = `${await gatedApp.listen({ host: '127.0.0.1', port: 0 })}/v1`;
-    const gatedClient = new OpenAI({ apiKey: 'local-test', baseURL: url, maxRetries: 0 });
+    const gatedClient = new OpenAI({ apiKey: key, baseURL: url, maxRetries: 0 });
     const { data, response } = await gatedClient.chat.completions.create({ ...body, stream: true, stream_options: { include_usage: true } }, { signal: controller.signal }).withResponse();
     assert.match(response.headers.get('content-type')!, /^text\/event-stream/);
     const iterator = data[Symbol.asyncIterator]();

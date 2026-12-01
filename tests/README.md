@@ -1,0 +1,3 @@
+# Local tests
+
+Run `npm test` for identity and model contract tests, or run `npm run test:identity` and `npm run test:contract` separately. Each command needs Docker and the local `postgres:16-alpine` image. The script creates a fresh disposable PostgreSQL container with a random name and loopback-only port, applies the migration to its empty database, and removes the container on exit. It never reads project environment files or connects to an existing database. Google and email use local fixtures; no live provider is contacted. Production startup is disabled until the fixture model gateway is replaced.

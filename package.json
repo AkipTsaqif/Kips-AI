@@ -2,22 +2,31 @@
   "name": "kips-ai",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test:contract": "tsx --test tests/contract/openai.test.ts",
-    "build": "vite build --config apps/web/vite.config.ts"
+    "test:contract": "sh tests/scripts/disposable-db.sh contract",
+    "build": "vite build --config apps/web/vite.config.ts",
+    "test": "npm run test:identity && npm run test:contract",
+    "test:identity": "sh tests/scripts/disposable-db.sh identity"
   },
   "dependencies": {
     "@tailwindcss/vite": "4.3.3",
+    "better-auth": "1.7.29",
     "fastify": "5.12.8",
+    "nodemailer": "10.6.2",
     "openai": "7.19.0",
+    "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "4.3.3"
   },
   "devDependencies": {
     "@types/node": "26.6.5",
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "tsx": "4.21.0",

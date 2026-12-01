@@ -1,4 +1,2 @@
-import { createApp } from './app.js';
-
-const app = createApp();
-await app.listen({ host: '127.0.0.1', port: 3000 });
+// The only model gateway is a deterministic test fixture, never a live service.
+throw new Error('Production startup is disabled: the model gateway is a local fixture');
