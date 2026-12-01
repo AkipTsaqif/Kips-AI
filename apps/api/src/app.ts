@@ -10,8 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { createBillingStore } from './billing/store.js';
 import { formatUnits, parseUnits, tokenCharge } from './billing/fixed.js';
 import { createAdmissionLimiter, type GatewayLimits } from './gateway/limits.js';
+import { createOmniRouteAdapter, type OmniRouteConfig, type OmniRouteMessage, type OmniRouteStreamEvent, type OmniRouteUsage } from './gateway/omniroute.js';
 
-// Bounds are verified for the deterministic fixture only.
+// Bounds are verified for the deterministic fixture only. The opt-in OmniRoute
+// adapter uses the operator-provided bounds instead.
 const fixtureInputBound = 3n;
 const fixtureOutputBound = 2n;
 const upstreamCleanupTimeoutMs = 250;
@@ -25,8 +27,26 @@ type CompletionRequest = {
 
 type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'> & { manualShopeePay?: { staticPayload: string } };
 
-export function createApp(options: { payments?: PaymentsConfig; auth: Auth; database: Pool; baseURL: string; ownerAccountId?: string; streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>; limits?: GatewayLimits; finalUsage?: () => typeof usage | null }) {
+type CreateAppOptions = {
+  payments?: PaymentsConfig;
+  auth: Auth;
+  database: Pool;
+  baseURL: string;
+  ownerAccountId?: string;
+  streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>;
+  limits?: GatewayLimits;
+  finalUsage?: () => typeof usage | null;
+  omniRoute?: OmniRouteConfig;
+};
+
+export function createApp(options: CreateAppOptions) {
   const { auth, database, baseURL, streamSource = fixtureStream } = options;
+  const omniRoute = options.omniRoute;
+  const omniAdapter = omniRoute ? createOmniRouteAdapter(omniRoute) : undefined;
+  const inputBound = omniRoute ? BigInt(omniRoute.inputBound) : fixtureInputBound;
+  const outputBound = omniRoute ? BigInt(omniRoute.outputBound) : fixtureOutputBound;
+  const activeModels = omniRoute ? [{ id: omniRoute.model, enabled: true }] : models;
+  const activeModelIds = new Set(activeModels.filter(model => model.enabled).map(model => model.id));
   const keys = createKeyStore(database);
   let generation: string | undefined;
   const billing = createBillingStore(database, () => generation);
@@ -152,11 +172,11 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
     preHandler: [requireOrigin, requireOwner],
     schema: { body: { type: 'object', additionalProperties: false, required: ['model', 'multiplier'], properties: { model: { type: 'string' }, multiplier: { type: 'string', maxLength: 32 } } } },
   }, async (request, reply) => {
-    if (!models.some(model => model.enabled && model.id === request.body.model)) return reply.code(400).send({ error: 'Unsupported model' });
+    if (!activeModelIds.has(request.body.model)) return reply.code(400).send({ error: 'Unsupported model' });
     let multiplier: bigint;
     try {
       multiplier = parseUnits(request.body.multiplier);
-      tokenCharge(fixtureInputBound, fixtureOutputBound, multiplier);
+      tokenCharge(inputBound, outputBound, multiplier);
     } catch { return reply.code(400).send({ error: 'Invalid multiplier' }); }
     const price = await billing.setPrice(request.body.model, multiplier, options.ownerAccountId!);
     return reply.code(201).send({ version: price.version.toString(), effectiveAt: price.effectiveAt });
@@ -178,7 +198,7 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
   });
   app.get('/v1/models', { preHandler: authorizeKey }, async () => ({
     object: 'list',
-    data: models.filter((model) => model.enabled).map(({ id }) => ({ id, object: 'model', created: 0, owned_by: 'fixture' })),
+    data: activeModels.filter((model) => model.enabled).map(({ id }) => ({ id, object: 'model', created: 0, owned_by: omniRoute ? 'omniroute' : 'fixture' })),
   }));
   app.post<{ Body: CompletionRequest }>('/v1/chat/completions', {
     preHandler: authorizeKey,
@@ -195,7 +215,7 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
     },
   }, async (request, reply) => {
     const { model, stream, stream_options } = request.body;
-    if (!models.some((item) => item.enabled && item.id === model)) {
+    if (!activeModelIds.has(model)) {
       return reply.code(404).send({ error: { message: 'Model not found', type: 'invalid_request_error', code: 'model_not_found' } });
     }
     if (stream_options && !stream) {
@@ -203,7 +223,7 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
     }
     // This bound and constant usage apply only to the deterministic local fixture.
     // Bound the request shape rather than claiming a production tokenizer bound.
-    if (request.body.messages.length > 16 || request.body.messages.some(message => Buffer.byteLength(message.content, 'utf8') > 4096)) {
+    if (!omniRoute && (request.body.messages.length > 16 || request.body.messages.some(message => Buffer.byteLength(message.content, 'utf8') > 4096))) {
       return reply.code(400).send({ error: { message: 'Fixture input exceeds bound', type: 'invalid_request_error' } });
     }
     const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? '');
@@ -219,7 +239,7 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
     const onClose = () => { disconnected = true; controller.abort(); };
     reply.raw.once('close', onClose);
     try {
-      await billing.reserve({ id: reservationId, accountId, model, inputBound: fixtureInputBound, outputBound: fixtureOutputBound });
+      await billing.reserve({ id: reservationId, accountId, model, inputBound, outputBound });
     } catch (error) {
       reply.raw.off('close', onClose);
       admission.release(); activeControllers.delete(controller);
@@ -234,64 +254,103 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
       reply.raw.off('close', onClose);
       return reply;
     }
-    const base = { id: 'chatcmpl-fixture', created: 0, model };
-    const validatedUsage = () => {
+    const base = { id: omniRoute ? `chatcmpl-omniroute-${reservationId}` : 'chatcmpl-fixture', created: 0, model };
+    const validatedFixtureUsage = () => {
       const final = options.finalUsage ? options.finalUsage() : usage;
-      if (!final || !Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(fixtureInputBound) || final.completion_tokens > Number(fixtureOutputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid fixture usage');
+      if (!final || !Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(inputBound) || final.completion_tokens > Number(outputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid fixture usage');
+      return final;
+    };
+    const validatedOmniUsage = (final: OmniRouteUsage) => {
+      if (!Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || !Number.isSafeInteger(final.total_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(inputBound) || final.completion_tokens > Number(outputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid OmniRoute usage');
       return final;
     };
     if (!stream) {
-      let final: typeof usage;
+      let final: OmniRouteUsage | typeof usage;
+      let content: string;
+      let finishReason: 'stop' | 'length';
       try {
-        final = validatedUsage();
+        if (omniAdapter) {
+          const result = await omniAdapter.complete({ messages: request.body.messages as OmniRouteMessage[] }, controller.signal);
+          final = validatedOmniUsage(result.usage);
+          content = result.content;
+          finishReason = result.finishReason;
+        } else {
+          final = validatedFixtureUsage();
+          content = pieces.join('');
+          finishReason = 'stop';
+        }
         if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
         await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens), controller.signal);
       } catch (error) {
         if (fenceAlive) await billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed');
         throw error;
       } finally { admission.release(); activeControllers.delete(controller); reply.raw.off('close', onClose); }
-      return { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: pieces.join(''), refusal: null }, finish_reason: 'stop' }], usage: final };
+      return { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content, refusal: null }, finish_reason: finishReason }], usage: final };
     }
 
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
     const send = (data: unknown) => reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
     let settled = false;
-    let iterator: AsyncGenerator<string> | undefined;
+    let iterator: AsyncGenerator<string | OmniRouteStreamEvent> | undefined;
     try {
       const includeUsage = stream_options?.include_usage === true;
       let first = true;
       let output = '';
+      let final: OmniRouteUsage | typeof usage | undefined;
+      let finishReason: 'stop' | 'length' = 'stop';
       if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
-      iterator = streamSource(2, controller.signal);
+      iterator = (omniAdapter
+        ? omniAdapter.stream({ messages: request.body.messages as OmniRouteMessage[] }, controller.signal)
+        : streamSource(Number(outputBound), controller.signal)) as AsyncGenerator<string | OmniRouteStreamEvent>;
       const aborted = new Promise<never>((_, reject) => {
         if (controller.signal.aborted) reject(new Error('Client disconnected'));
         else controller.signal.addEventListener('abort', () => reject(new Error('Client disconnected')), { once: true });
       });
+      let completed = false;
       while (true) {
         if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
         const next = await Promise.race([iterator.next(), aborted]);
         if (next.done) break;
-        const content = next.value;
         if (reply.raw.destroyed) throw new Error('Client disconnected');
+        if (omniAdapter) {
+          const event = next.value as OmniRouteStreamEvent;
+          if (event.type === 'complete') {
+            if (completed) throw new Error('Duplicate OmniRoute completion');
+            completed = true;
+            final = validatedOmniUsage(event.usage);
+            finishReason = event.finishReason;
+            continue;
+          }
+          if (completed) throw new Error('OmniRoute data followed completion');
+          if (event.role !== undefined || event.content !== undefined) {
+            send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(event.role !== undefined ? { role: event.role } : {}), ...(event.content !== undefined ? { content: event.content } : {}) }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
+            first = false;
+          }
+          continue;
+        }
+        const content = next.value as string;
         output += content;
         if (output.length > pieces.join('').length || !pieces.join('').startsWith(output)) throw new Error('Fixture output exceeds verified bound');
         send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
         first = false;
       }
       if (reply.raw.destroyed) throw new Error('Client disconnected');
-      if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
+      if (omniAdapter) {
+        if (!completed || !final) throw new Error('Incomplete OmniRoute output');
+      } else {
+        if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
+        final = validatedFixtureUsage();
+      }
       if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
-      const final = validatedUsage();
       await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens), controller.signal);
       settled = true;
       if (first) send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
-      send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(includeUsage ? { usage: null } : {}) });
+      send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: finishReason }], ...(includeUsage ? { usage: null } : {}) });
       if (includeUsage) send({ ...base, object: 'chat.completion.chunk', choices: [], usage: final });
       reply.raw.end('data: [DONE]\n\n');
     } catch (error) {
-      if (!settled && fenceAlive) try { await billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed'); } catch (releaseError) { request.log.error(releaseError); }
-      request.log.error(error);
+      if (!settled && fenceAlive) try { await billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed'); } catch { /* do not log billing or request data */ }
       reply.raw.destroy();
     } finally {
       controller.abort();
@@ -299,11 +358,13 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
         let timer: ReturnType<typeof setTimeout> | undefined;
         const cleanup = Promise.resolve()
           .then(() => iterator!.return(undefined))
-          .then(() => 'stopped' as const, error => { request.log.error(error); return 'failed' as const; });
+          .then(() => 'stopped' as const, () => 'failed' as const);
         const deadline = new Promise<'timed_out'>(resolve => { timer = setTimeout(() => resolve('timed_out'), upstreamCleanupTimeoutMs); });
         const result = await Promise.race([cleanup, deadline]);
         if (timer) clearTimeout(timer);
-        if (result === 'timed_out') request.log.warn('Upstream iterator did not stop before cancellation cleanup deadline');
+        // Cancellation cleanup is intentionally bounded; do not log adapter or
+        // request details, and do not claim that a stuck upstream stopped.
+        void result;
       }
       admission.release(); activeControllers.delete(controller); reply.raw.off('close', onClose);
     }
