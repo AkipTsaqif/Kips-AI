@@ -1,7 +1,7 @@
 import type { Route } from '@playwright/test';
 import { test, expect } from './fixture.js';
 
-const account = (name: string) => ({ user: { id: name, email: `${name}@example.test` } });
+const account = (name: string) => ({ session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: name, email: `${name}@example.test` } });
 const key = (id: string, revokedAt: string | null = null) => ({ id, created_at: '2025-01-01T00:00:00Z', revoked_at: revokedAt });
 
 async function fulfillPortalShell(route: Route) {

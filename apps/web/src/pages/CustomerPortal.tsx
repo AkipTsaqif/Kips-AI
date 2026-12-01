@@ -77,7 +77,10 @@ export function CustomerPortal() {
   async function refresh() {
     const boundary = newBoundary();
     setSession(undefined); setError('');
-    try { const verified = await api.session(); if (boundary.isCurrent()) setSession(verified); }
+    try {
+      const verified = await api.session();
+      if (boundary.isCurrent()) setSession(verified && Date.parse(verified.session?.expiresAt ?? '') > Date.now() ? verified : null);
+    }
     catch (e) { if (boundary.isCurrent()) setError(message(e)); }
   }
   useEffect(() => {
@@ -93,16 +96,15 @@ export function CustomerPortal() {
   useEffect(() => {
     if (!session) return;
     const expiry = Date.parse(session.session?.expiresAt ?? '');
-    if (!Number.isFinite(expiry)) return;
-    const timer = window.setTimeout(() => {
-      const boundary = newBoundary();
-      setSession(undefined); setError('');
-      void api.session().then(verified => {
-        if (boundary.isCurrent()) setSession(verified);
-      }).catch(e => {
-        if (boundary.isCurrent()) setError(message(e));
-      });
-    }, Math.max(0, expiry - Date.now()));
+    // Browser delays are signed 32-bit milliseconds. Re-arm long sessions
+    // without refreshing or unmounting forms before the actual deadline.
+    let timer: number;
+    function schedule() {
+      const remaining = expiry - Date.now();
+      if (remaining > 0) timer = window.setTimeout(schedule, Math.min(remaining, 0x7fffffff));
+      else void refresh();
+    }
+    schedule();
     return () => window.clearTimeout(timer);
   }, [session]);
   if (new URLSearchParams(location.search).has('token') && location.pathname === '/reset') return <Auth onLogin={refresh} />;

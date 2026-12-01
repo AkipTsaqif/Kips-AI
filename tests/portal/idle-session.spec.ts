@@ -49,3 +49,17 @@ test('session expiry clears private data without focus and ignores late response
   await expect(page.getByText('old-key', { exact: true })).toHaveCount(0);
   await expect(page.getByText('123', { exact: true })).toHaveCount(0);
 });
+
+for (const expiry of [null, 'invalid', '2000-01-01T00:00:00Z']) {
+  test(`does not render private data for unusable expiry: ${expiry}`, async ({ page }) => {
+    let requests = 0;
+    await page.route('**/api/auth/get-session', route => {
+      requests++;
+      return route.fulfill({ json: { user: { id: 'alice', email: 'alice@example.test' }, session: { expiresAt: expiry } } });
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByText('alice@example.test', { exact: false })).toHaveCount(0);
+    expect(requests).toBe(1);
+  });
+}

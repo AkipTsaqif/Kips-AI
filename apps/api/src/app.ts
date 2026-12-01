@@ -211,7 +211,7 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
     let disconnected = reply.raw.destroyed;
     const controller = new AbortController();
     activeControllers.add(controller);
-    const onClose = () => { disconnected = true; controller.abort(); }; 
+    const onClose = () => { disconnected = true; controller.abort(); };
     reply.raw.once('close', onClose);
     try {
       await billing.reserve({ id: reservationId, accountId, model, inputBound: fixtureInputBound, outputBound: fixtureOutputBound });
