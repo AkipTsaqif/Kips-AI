@@ -1,0 +1,2 @@
+import { defineConfig } from '@playwright/test';
+export default defineConfig({ testDir: '.', testMatch: '*.spec.ts', workers: 1, reporter: 'line', use: { baseURL: 'http://127.0.0.1:4189', browserName: 'chromium', viewport: { width: 375, height: 812 }, trace: 'off', screenshot: 'off', video: 'off' }, webServer: { command: 'npx vite --config ../../apps/web/vite.config.ts --host 127.0.0.1 --port 4189', url: 'http://127.0.0.1:4189', reuseExistingServer: false } });

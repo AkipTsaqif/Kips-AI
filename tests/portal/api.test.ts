@@ -1,0 +1,25 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { api } from '../../apps/web/src/api.js';
+
+const originalFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = originalFetch; });
+
+test('history and payment cursors remain opaque and account comes from the cookie', async () => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  globalThis.fetch = async (input, init) => { requests.push({ url: String(input), init }); return Response.json({ items: [], nextCursor: null }); };
+  await api.calls('next/+?'); await api.orders('next/+?');
+  assert.deepEqual(requests.map(r => r.url), ['/api/history/calls?limit=20&cursor=next%2F%2B%3F', '/api/payments/orders?limit=20&cursor=next%2F%2B%3F']);
+  assert.ok(requests.every(r => r.init?.credentials === 'same-origin' && r.init.cache === 'no-store'));
+});
+
+test('quotes and orders use server contracts and fail on unavailable payments', async () => {
+  const bodies: unknown[] = [];
+  globalThis.fetch = async (_input, init) => { bodies.push(JSON.parse(String(init?.body))); return Response.json({ quoteId: 'q1', amountIdr: 10000, credits: '5', expiresAt: '2030-01-01T00:15:00Z' }); };
+  const quote = await api.quote(10000);
+  assert.equal(quote.expiresAt, '2030-01-01T00:15:00Z');
+  await api.createOrder(quote.quoteId);
+  assert.deepEqual(bodies, [{ amountIdr: 10000 }, { quoteId: 'q1' }]);
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  await assert.rejects(api.options(), /503/);
+});

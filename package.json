@@ -13,7 +13,9 @@
     "test:billing": "npx tsx --test tests/billing/fixed.test.ts && sh tests/scripts/disposable-db.sh billing",
     "test:identity": "sh tests/scripts/disposable-db.sh identity",
     "local:pricing": "sh tests/scripts/local-pricing.sh",
-    "test:browser:pricing": "sh tests/scripts/browser-pricing.sh"
+    "test:browser:pricing": "sh tests/scripts/browser-pricing.sh",
+    "test:portal:client": "tsx --test tests/portal/api.test.ts",
+    "test:portal:browser": "playwright test --config tests/portal/playwright.config.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "4.3.3",
@@ -22,6 +24,7 @@
     "nodemailer": "10.6.2",
     "openai": "7.19.0",
     "pg": "8.23.1",
+    "qrcode.react": "^4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "4.3.3"
