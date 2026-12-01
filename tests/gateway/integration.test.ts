@@ -67,6 +67,115 @@ test('disconnect aborts pending upstream, releases hold and counts the attempt',
   } finally { await app.close(); await db.end(); }
 });
 
+test('stalled upstream cleanup is bounded without claiming the adapter stopped', { timeout: 10000 }, async () => {
+  const pg = await import('pg');
+  const db = new pg.default.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const { createAuth } = await import('../../apps/api/src/auth/auth.js');
+  const { createApp } = await import('../../apps/api/src/app.js');
+  const { createKeyStore } = await import('../../apps/api/src/keys/keys.js');
+  const auth = createAuth(db, 'http://127.0.0.1:3000', 'local-test-secret-at-least-thirty-two-characters-long', { clientId: 'fixture', clientSecret: 'fixture' }, { async send() {} });
+  const id = (await db.query('SELECT id FROM "user" LIMIT 1')).rows[0].id;
+  const { key } = await createKeyStore(db).create(id);
+  let calls = 0;
+  let returnCalled = false;
+  let adapterStopped = false;
+  const app = createApp({ auth, database: db, baseURL: 'http://127.0.0.1:3000', limits: { requestsPerMinute: 10, concurrency: 1 }, streamSource: () => {
+    calls++;
+    if (calls > 1) return (async function* () { yield 'Hello'; yield ' from fixture.'; })();
+    let first = true;
+    return {
+      async next() {
+        if (first) { first = false; return { done: false, value: 'Hello' }; }
+        return new Promise<IteratorResult<string>>(() => {});
+      },
+      async return() {
+        returnCalled = true;
+        await new Promise<never>(() => {});
+        adapterStopped = true;
+        return { done: true, value: undefined };
+      },
+      async throw(error?: unknown): Promise<IteratorResult<string>> { throw error; },
+      [Symbol.asyncIterator]() { return this; },
+    } as unknown as AsyncGenerator<string>;
+  } });
+  const deadline = <T>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('deadline exceeded')), 3000))]);
+  const request = (signal?: AbortSignal) => fetch(`${root}/v1/chat/completions`, { method: 'POST', signal, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture-enabled', messages: [{ role: 'user', content: 'hi' }], stream: true }) });
+  let root: string;
+  try {
+    root = await app.listen({ host: '127.0.0.1', port: 0 });
+    const controller = new AbortController();
+    const response = await request(controller.signal);
+    await response.body!.getReader().read();
+    controller.abort();
+    await deadline((async () => { while (!returnCalled) await new Promise(resolve => setTimeout(resolve, 5)); })());
+    await new Promise(resolve => setTimeout(resolve, 350));
+    const held = (await db.query('SELECT status, outcome, charge FROM billing_reservation ORDER BY created_at DESC LIMIT 1')).rows[0];
+    assert.equal(held.status, 'released');
+    assert.equal(held.outcome, 'interrupted');
+    assert.equal(held.charge, null);
+    assert.equal(adapterStopped, false);
+    const next = await request();
+    assert.equal(next.status, 200);
+    await next.text();
+  } finally { app.server.closeAllConnections(); await app.close().catch(() => {}); await db.end(); }
+});
+
+test('disconnect during settlement lock rolls back instead of charging', { timeout: 15000 }, async () => {
+  const pg = await import('pg');
+  const db = new pg.default.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const { createAuth } = await import('../../apps/api/src/auth/auth.js');
+  const { createApp } = await import('../../apps/api/src/app.js');
+  const { createKeyStore } = await import('../../apps/api/src/keys/keys.js');
+  const auth = createAuth(db, 'http://127.0.0.1:3000', 'local-test-secret-at-least-thirty-two-characters-long', { clientId: 'fixture', clientSecret: 'fixture' }, { async send() {} });
+  const account = await auth.api.signUpEmail({ body: { name: 'settlement abort', email: 'settlement-abort@example.test', password: 'password-12345' } });
+  const id = account.user.id;
+  const { key } = await createKeyStore(db).create(id);
+  await db.query('UPDATE customer_balance SET credits=10000000 WHERE user_id=$1', [id]);
+  let continueStream!: () => void;
+  const streamContinued = new Promise<void>(resolve => { continueStream = resolve; });
+  let firstChunk!: () => void;
+  const firstChunkSent = new Promise<void>(resolve => { firstChunk = resolve; });
+  const app = createApp({ auth, database: db, baseURL: 'http://127.0.0.1:3000', streamSource: async function* () {
+    yield 'Hello';
+    firstChunk();
+    await streamContinued;
+    yield ' from fixture.';
+  } });
+  const blocker = await db.connect();
+  const deadline = <T>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('deadline exceeded')), 3000))]);
+  try {
+    const root = await app.listen({ host: '127.0.0.1', port: 0 });
+    const controller = new AbortController();
+    const response = await fetch(`${root}/v1/chat/completions`, { method: 'POST', signal: controller.signal, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture-enabled', messages: [{ role: 'user', content: 'hi' }], stream: true }) });
+    const reader = response.body!.getReader();
+    await reader.read();
+    await deadline(firstChunkSent);
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT credits FROM customer_balance WHERE user_id=$1 FOR UPDATE', [id]);
+    continueStream();
+    await deadline((async () => { while (true) {
+      const waiting = await db.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT credits FROM customer_balance%FOR UPDATE%' AND pid <> pg_backend_pid()");
+      if (waiting.rowCount) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    } })());
+    controller.abort();
+    await blocker.query('ROLLBACK');
+    await deadline((async () => { while (true) {
+      const row = (await db.query('SELECT status FROM billing_reservation WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [id])).rows[0];
+      if (row?.status === 'released') return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    } })());
+    const row = (await db.query('SELECT status, outcome, input_tokens, output_tokens, charge FROM billing_reservation WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [id])).rows[0];
+    assert.equal(row.status, 'released');
+    assert.equal(row.outcome, 'interrupted');
+    assert.equal(row.input_tokens, null);
+    assert.equal(row.output_tokens, null);
+    assert.equal(row.charge, null);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM billing_ledger WHERE reservation_id=(SELECT id FROM billing_reservation WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1)', [id])).rows[0].count, 0);
+    assert.equal((await db.query('SELECT credits FROM customer_balance WHERE user_id=$1', [id])).rows[0].credits, '10000000');
+  } finally { await blocker.query('ROLLBACK').catch(() => {}); blocker.release(); app.server.closeAllConnections(); await app.close().catch(() => {}); await db.end(); }
+});
+
 test('authenticated history isolates accounts and links known charges while preserving unknown usage', { timeout: 15000 }, async () => {
   const pg = await import('pg');
   const db = new pg.default.Pool({ connectionString: process.env.TEST_DATABASE_URL });
@@ -246,7 +355,7 @@ test('ownership loss during pending reserve cannot start upstream or strand cred
     // A replacement cannot advance its generation until the pending transaction releases its fence share lock.
     const takeover = Promise.resolve(replacement.ready());
     await blocker.query('ROLLBACK');
-    await deadline(pending); await deadline(takeover);
+    await deadline(pending); await takeover;
     assert.equal(calls, 0);
     assert.equal((await db.query("SELECT count(*)::int AS count FROM billing_reservation WHERE user_id=$1 AND status IN ('held', 'settled')", [id])).rows[0].count, 0);
     assert.equal((await db.query('SELECT count(*)::int AS count FROM billing_ledger WHERE user_id=$1', [id])).rows[0].count, 0);

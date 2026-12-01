@@ -11,6 +11,7 @@ import { createAdmissionLimiter, type GatewayLimits } from './gateway/limits.js'
 // Bounds are verified for the deterministic fixture only.
 const fixtureInputBound = 3n;
 const fixtureOutputBound = 2n;
+const upstreamCleanupTimeoutMs = 250;
 
 type CompletionRequest = {
   model: string;
@@ -37,7 +38,11 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
       if (!lock.rows[0].acquired) throw new Error('Gateway already owned');
       client.on('error', () => { fenceAlive = false; generation = undefined; for (const controller of activeControllers) controller.abort(); });
       generation = (await client.query('UPDATE gateway_fence SET generation = generation + 1 WHERE singleton = true RETURNING generation')).rows[0].generation;
-      // The exclusive lifetime lock ensures no other gateway can own these holds.
+      // Every billing transaction takes FOR SHARE and checks this generation.
+      // The UPDATE above therefore waits for all old-owner transactions before
+      // recovery starts; an old transaction cannot commit after this generation.
+      // Together with the exclusive lifetime lock, this rules out recovering a
+      // hold concurrently with a still-live transaction from the prior owner.
       const holds = await client.query("SELECT id, user_id FROM billing_reservation WHERE status = 'held'");
       for (const row of holds.rows) await billing.release(row.id, row.user_id, 'recovered');
       fenceAlive = true;
@@ -223,7 +228,7 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
       try {
         final = validatedUsage();
         if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
-        await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens));
+        await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens), controller.signal);
       } catch (error) {
         if (fenceAlive) await billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed');
         throw error;
@@ -261,7 +266,7 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
       if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
       if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
       const final = validatedUsage();
-      await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens));
+      await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens), controller.signal);
       settled = true;
       if (first) send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
       send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(includeUsage ? { usage: null } : {}) });
@@ -273,7 +278,16 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
       reply.raw.destroy();
     } finally {
       controller.abort();
-      if (iterator) await iterator.return(undefined).catch(error => request.log.error(error));
+      if (iterator) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const cleanup = Promise.resolve()
+          .then(() => iterator!.return(undefined))
+          .then(() => 'stopped' as const, error => { request.log.error(error); return 'failed' as const; });
+        const deadline = new Promise<'timed_out'>(resolve => { timer = setTimeout(() => resolve('timed_out'), upstreamCleanupTimeoutMs); });
+        const result = await Promise.race([cleanup, deadline]);
+        if (timer) clearTimeout(timer);
+        if (result === 'timed_out') request.log.warn('Upstream iterator did not stop before cancellation cleanup deadline');
+      }
       admission.release(); activeControllers.delete(controller); reply.raw.off('close', onClose);
     }
   });

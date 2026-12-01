@@ -5,10 +5,15 @@ import { MAX_UNITS, tokenCharge } from './fixed.js';
 type Reservation = { id: string; accountId: string; model: string; inputBound: bigint; outputBound: bigint };
 
 export function createBillingStore(db: Pool, generation?: () => string | undefined) {
-  async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  function throwIfAborted(signal?: AbortSignal) {
+    if (signal?.aborted) throw new Error('Operation aborted');
+  }
+
+  async function transaction<T>(fn: (client: PoolClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+      throwIfAborted(signal);
       if (generation) {
         const expected = generation();
         if (!expected) throw new Error('Gateway unavailable');
@@ -16,7 +21,11 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
         if (fence.rows[0]?.generation !== expected) throw new Error('Gateway ownership lost');
       }
       const result = await fn(client);
+      // A disconnect can arrive while fn is queued behind an account lock. Do
+      // not let that transaction commit after the abort has been observed.
+      throwIfAborted(signal);
       if (generation && !generation()) throw new Error('Gateway ownership lost');
+      throwIfAborted(signal);
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -60,7 +69,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
         return { id: request.id, multiplier, hold };
       });
     },
-    async settle(id: string, accountId: string, input: bigint, output: bigint) {
+    async settle(id: string, accountId: string, input: bigint, output: bigint, signal?: AbortSignal) {
       return transaction(async client => {
         await lockAccount(client, accountId);
         const result = await client.query('SELECT * FROM billing_reservation WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, accountId]);
@@ -79,7 +88,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
         await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [(hold - charge).toString(), accountId]);
         await client.query("INSERT INTO billing_ledger (id, user_id, reservation_id, amount, kind) VALUES ($1,$2,$3,$4,'charge')", [randomUUID(), accountId, id, (-charge).toString()]);
         return { charge };
-      });
+      }, signal);
     },
     async release(id: string, accountId: string, outcome: 'interrupted' | 'failed' | 'recovered' = 'interrupted') {
       return transaction(async client => {
