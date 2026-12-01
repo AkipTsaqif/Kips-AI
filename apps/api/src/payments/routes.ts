@@ -32,6 +32,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
   const user = (request: FastifyRequest) => options.sessionUser(request);
   const origin = (request: FastifyRequest) => request.headers.origin === options.baseURL;
   const present = (row: { id: string; amount_idr: string; credits: string; status: string; created_at: Date; expires_at: Date; qris_payload: string | null }) => ({ id: row.id, amountIdr: Number(row.amount_idr), credits: formatUnits(BigInt(row.credits)), status: row.status === 'pending' && row.expires_at <= now() ? 'expired' : row.status, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: row.status === 'pending' && row.expires_at > now() ? row.qris_payload : null });
+  const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
   app.get('/api/payments/options', async () => ({ presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr }));
   app.post<{ Body: { amountIdr?: unknown } }>('/api/payments/quote', async (request, reply) => {
     if (!origin(request)) return reply.code(403).send({ error: 'Invalid origin' });
@@ -102,7 +103,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       const mismatch = !row || confirmation.provider !== gateway.provider || row.provider !== confirmation.provider || row.amount_idr !== confirmation.amountIdr || row.currency !== confirmation.currency;
       const late = row && row.status === 'pending' && row.expires_at <= now();
       if (mismatch || late) {
-        await client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6)', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, mismatch ? 'mismatch' : 'late']);
+        await recordReconciliation(client, confirmation, mismatch ? 'mismatch' : 'late');
         await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
       }
       if (row.status === 'pending') {
@@ -111,7 +112,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
         if (!balance.rowCount) throw new Error('Account not found');
         const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held'", [row.user_id]);
         if (BigInt(balance.rows[0].credits) + BigInt(holds.rows[0].amount) + BigInt(row.credits) > MAX_UNITS) {
-          await client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6)', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, 'balance_overflow']);
+          await recordReconciliation(client, confirmation, 'balance_overflow');
           await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
         }
         const ledgerId = randomUUID();

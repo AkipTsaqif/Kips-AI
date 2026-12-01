@@ -11,4 +11,4 @@ until docker exec "$name" pg_isready -U postgres -d "payments_$token" >/dev/null
   sleep 1
 done
 port=$(docker port "$name" 5432 | sed 's/.*://')
-PAYMENTS_TEST_CONTAINER="$name" PAYMENTS_TEST_TOKEN="$token" TEST_DATABASE_URL="postgres://postgres:$token@127.0.0.1:$port/payments_$token" npx tsx --test tests/payments/prerequisite.test.ts tests/payments/payments.test.ts
+PAYMENTS_TEST_CONTAINER="$name" PAYMENTS_TEST_TOKEN="$token" TEST_DATABASE_URL="postgres://postgres:$token@127.0.0.1:$port/payments_$token" npx tsx --test tests/payments/prerequisite.test.ts tests/payments/payments.test.ts tests/payments/reconciliation.test.ts
