@@ -1,0 +1,51 @@
+import { test, expect } from './fixture.js';
+
+test('session expiry clears private data without focus and ignores late responses', async ({ page }) => {
+  await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') });
+  let sessionRequests = 0;
+  let releaseLateKeys!: () => void;
+  const lateKeys = new Promise<void>(resolve => { releaseLateKeys = resolve; });
+  let releaseLateBalance!: () => void;
+  const lateBalance = new Promise<void>(resolve => { releaseLateBalance = resolve; });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') {
+      sessionRequests++;
+      return route.fulfill({ json: sessionRequests === 1 ? {
+        user: { id: 'alice', email: 'alice@example.test' },
+        session: { expiresAt: '2025-01-01T00:00:05Z' },
+      } : null });
+    }
+    if (path === '/api/keys') {
+      if (route.request().method() === 'POST') return route.fulfill({ json: { id: 'key-a', key: 'revealed-secret' } });
+      await lateKeys;
+      return route.fulfill({ json: [{ id: 'old-key', created_at: '2025-01-01T00:00:00Z', revoked_at: null }] });
+    }
+    if (path === '/api/balance') {
+      await lateBalance;
+      return route.fulfill({ json: { availableCredits: '123' } });
+    }
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+    if (path === '/api/payments/orders' || path === '/api/history/calls') return route.fulfill({ json: { items: [], nextCursor: null } });
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto('/');
+  await expect(page.getByText('alice@example.test', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Create key' }).click();
+  await expect(page.getByText('revealed-secret', { exact: true })).toBeVisible();
+
+  await page.clock.fastForward(5000);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByText('alice@example.test', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('revealed-secret', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('old-key', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('123', { exact: true })).toHaveCount(0);
+
+  releaseLateKeys();
+  releaseLateBalance();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByText('old-key', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('123', { exact: true })).toHaveCount(0);
+});

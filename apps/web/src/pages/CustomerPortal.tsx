@@ -93,8 +93,16 @@ export function CustomerPortal() {
   useEffect(() => {
     if (!session) return;
     const expiry = Date.parse(session.session?.expiresAt ?? '');
-    const delay = Number.isFinite(expiry) ? Math.max(0, Math.min(expiry - Date.now(), 60_000)) : 60_000;
-    const timer = window.setTimeout(() => { void refresh(); }, delay);
+    if (!Number.isFinite(expiry)) return;
+    const timer = window.setTimeout(() => {
+      const boundary = newBoundary();
+      setSession(undefined); setError('');
+      void api.session().then(verified => {
+        if (boundary.isCurrent()) setSession(verified);
+      }).catch(e => {
+        if (boundary.isCurrent()) setError(message(e));
+      });
+    }, Math.max(0, expiry - Date.now()));
     return () => window.clearTimeout(timer);
   }, [session]);
   if (new URLSearchParams(location.search).has('token') && location.pathname === '/reset') return <Auth onLogin={refresh} />;
