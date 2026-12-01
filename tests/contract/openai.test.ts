@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { build } from 'vite';
 import { request as httpRequest } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
 import OpenAI from 'openai';
@@ -186,7 +186,7 @@ test('unrepresentable stored price rejects admission without a reservation', asy
 });
 
 test('production CSS contains used Tailwind utility', async () => {
-  execFileSync('npm', ['run', 'build'], { stdio: 'pipe' });
+  await build({ configFile: 'apps/web/vite.config.ts', logLevel: 'silent' });
   const files = await readdir('dist/web/assets');
   const css = await Promise.all(files.filter((file) => file.endsWith('.css')).map((file) => readFile(`dist/web/assets/${file}`, 'utf8')));
   assert.ok(css.some((content) => content.includes('.p-8{')));

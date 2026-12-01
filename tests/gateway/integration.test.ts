@@ -244,7 +244,7 @@ test('ownership loss during pending reserve cannot start upstream or strand cred
     assert.equal(owner.rowCount, 1);
     await db.query('SELECT pg_terminate_backend($1)', [owner.rows[0].pid]);
     // A replacement cannot advance its generation until the pending transaction releases its fence share lock.
-    const takeover = replacement.ready();
+    const takeover = Promise.resolve(replacement.ready());
     await blocker.query('ROLLBACK');
     await deadline(pending); await deadline(takeover);
     assert.equal(calls, 0);

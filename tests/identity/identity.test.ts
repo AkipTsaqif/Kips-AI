@@ -176,7 +176,8 @@ test('Google OAuth requires explicit linking and preserves the original account'
 
 test('unexpected auth adapter errors are sanitized before logging and response', async () => {
   await app.close();
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'tests/helpers/error-fixture.ts'], { encoding: 'utf8', env: process.env });
+  // Ignore only the tsx loader deprecation; application stderr must still be empty.
+  const result = spawnSync(process.execPath, ['--disable-warning=DEP0205', '--import', 'tsx', 'tests/helpers/error-fixture.ts'], { encoding: 'utf8', env: process.env });
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
   assert.ok(!result.stdout.includes('synthetic-sensitive-marker'));
