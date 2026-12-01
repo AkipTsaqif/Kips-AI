@@ -6,6 +6,7 @@ import { fixtureStream, models, pieces, usage } from './fixture.js';
 import { randomUUID } from 'node:crypto';
 import { createBillingStore } from './billing/store.js';
 import { formatUnits, parseUnits, tokenCharge } from './billing/fixed.js';
+import { createAdmissionLimiter, type GatewayLimits } from './gateway/limits.js';
 
 // Bounds are verified for the deterministic fixture only.
 const fixtureInputBound = 3n;
@@ -18,11 +19,35 @@ type CompletionRequest = {
   stream_options?: { include_usage?: boolean };
 };
 
-export function createApp(options: { auth: Auth; database: Pool; baseURL: string; ownerAccountId?: string; streamSource?: (outputCap: number) => AsyncGenerator<string> }) {
+export function createApp(options: { auth: Auth; database: Pool; baseURL: string; ownerAccountId?: string; streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>; limits?: GatewayLimits; finalUsage?: () => typeof usage | null }) {
   const { auth, database, baseURL, streamSource = fixtureStream } = options;
   const keys = createKeyStore(database);
-  const billing = createBillingStore(database);
+  let generation: string | undefined;
+  const billing = createBillingStore(database, () => generation);
+  const limiter = createAdmissionLimiter(options.limits ?? { requestsPerMinute: 60, concurrency: 4 });
+  let fence: import('pg').PoolClient | undefined;
+  let fenceAlive = false;
+  const activeControllers = new Set<AbortController>();
   const app = Fastify({ ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  app.addHook('onReady', async () => {
+    const client = await database.connect();
+    fence = client;
+    try {
+      const lock = await client.query("SELECT pg_try_advisory_lock(hashtextextended('kips-gateway-owner', 0)) AS acquired");
+      if (!lock.rows[0].acquired) throw new Error('Gateway already owned');
+      client.on('error', () => { fenceAlive = false; generation = undefined; for (const controller of activeControllers) controller.abort(); });
+      generation = (await client.query('UPDATE gateway_fence SET generation = generation + 1 WHERE singleton = true RETURNING generation')).rows[0].generation;
+      // The exclusive lifetime lock ensures no other gateway can own these holds.
+      const holds = await client.query("SELECT id, user_id FROM billing_reservation WHERE status = 'held'");
+      for (const row of holds.rows) await billing.release(row.id, row.user_id, 'recovered');
+      fenceAlive = true;
+    } catch (error) { client.release(true); fence = undefined; throw error; }
+  });
+  app.addHook('onClose', async () => {
+    fenceAlive = false; generation = undefined;
+    for (const controller of activeControllers) controller.abort();
+    if (fence) { await fence.query("SELECT pg_advisory_unlock(hashtextextended('kips-gateway-owner', 0))").catch(() => {}); fence.release(); fence = undefined; }
+  });
   const handleAuth = (path: string | ((request: import('fastify').FastifyRequest) => string)): import('fastify').RouteHandlerMethod => async (request, reply) => {
     const headers = new Headers();
     for (const [name, value] of Object.entries(request.headers)) {
@@ -72,6 +97,31 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
     if (!current?.user.emailVerified) return reply.code(401).send({ error: 'Verified session required' });
     if (!options.ownerAccountId || current.user.id !== options.ownerAccountId) return reply.code(403).send({ error: 'Owner required' });
   }
+  async function requireReadOrigin(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
+    if (request.headers.origin !== undefined && request.headers.origin !== baseURL) return reply.code(403).send({ error: 'Invalid origin' });
+  }
+  app.get('/api/balance', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async request => {
+    const current = (await session(request))!;
+    const result = await database.query('SELECT credits FROM customer_balance WHERE user_id = $1', [current.user.id]);
+    return { availableCredits: formatUnits(BigInt(result.rows[0].credits)) };
+  });
+  app.get<{ Querystring: { cursor?: string; limit?: string } }>('/api/history/calls', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async (request, reply) => {
+    const current = (await session(request))!;
+    const limit = request.query.limit === undefined ? 20 : Number(request.query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return reply.code(400).send({ error: 'Invalid limit' });
+    let cursor: { createdAt: string; id: string } | undefined;
+    if (request.query.cursor) {
+      try {
+        cursor = JSON.parse(Buffer.from(request.query.cursor, 'base64url').toString());
+        if (!cursor || typeof cursor.id !== 'string' || typeof cursor.createdAt !== 'string' || !Number.isFinite(Date.parse(cursor.createdAt))) throw new Error();
+      } catch { return reply.code(400).send({ error: 'Invalid cursor' }); }
+    }
+    const rows = await database.query(`SELECT r.*, to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time, l.id AS ledger_id FROM billing_reservation r LEFT JOIN billing_ledger l ON l.reservation_id = r.id WHERE r.user_id = $1 AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2::timestamptz, $3::text)) ORDER BY r.created_at DESC, r.id DESC LIMIT $4`, [current.user.id, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1]);
+    const page = rows.rows.slice(0, limit);
+    const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
+    const last = page.at(-1);
+    return { items, nextCursor: rows.rows.length > limit && last ? Buffer.from(JSON.stringify({ createdAt: last.cursor_time, id: last.id })).toString('base64url') : null };
+  });
   app.get('/api/owner/prices', { preHandler: requireOwner }, async () => {
     const result = await database.query('SELECT version, model, multiplier, owner_id, effective_at FROM billing_price ORDER BY version DESC');
     return result.rows.map(row => ({ version: row.version as string, model: row.model as string, multiplier: formatUnits(BigInt(row.multiplier)), ownerAccountId: row.owner_id as string, effectiveAt: row.effective_at as Date }));
@@ -137,43 +187,70 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
     const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? '');
     const accountId = match && await keys.authenticate(match[1]);
     if (!accountId) return reply.code(401).send({ error: { message: 'Invalid API key', type: 'authentication_error' } });
+    if (!fenceAlive) return reply.code(503).send({ error: { message: 'Gateway unavailable', type: 'server_error' } });
+    const admission = limiter.admit(accountId);
+    if (!admission.accepted) return reply.header('Retry-After', admission.retryAfter).code(429).send({ error: { message: 'Gateway limit exceeded', type: 'rate_limit_error', code: admission.code } });
     const reservationId = randomUUID();
     let disconnected = reply.raw.destroyed;
-    const onClose = () => { disconnected = true; };
+    const controller = new AbortController();
+    activeControllers.add(controller);
+    const onClose = () => { disconnected = true; controller.abort(); }; 
     reply.raw.once('close', onClose);
     try {
       await billing.reserve({ id: reservationId, accountId, model, inputBound: fixtureInputBound, outputBound: fixtureOutputBound });
     } catch (error) {
       reply.raw.off('close', onClose);
+      admission.release(); activeControllers.delete(controller);
       if (error instanceof Error && error.message === 'Charge overflow') return reply.code(503).send({ error: { message: 'Model price is not representable', type: 'model_unavailable' } });
       if (error instanceof Error && error.message === 'Insufficient balance') return reply.code(402).send({ error: { message: 'Insufficient balance', type: 'insufficient_balance', code: 'insufficient_balance' } });
       if (error instanceof Error && error.message === 'Price not found') return reply.code(503).send({ error: { message: 'Model has no price', type: 'model_unavailable' } });
       throw error;
     }
-    reply.raw.off('close', onClose);
-    if (disconnected || reply.raw.destroyed) {
-      await billing.release(reservationId, accountId);
+    if (disconnected || reply.raw.destroyed || controller.signal.aborted || !fenceAlive) {
+      if (fenceAlive) await billing.release(reservationId, accountId);
+      admission.release(); activeControllers.delete(controller);
+      reply.raw.off('close', onClose);
       return reply;
     }
     const base = { id: 'chatcmpl-fixture', created: 0, model };
+    const validatedUsage = () => {
+      const final = options.finalUsage ? options.finalUsage() : usage;
+      if (!final || !Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(fixtureInputBound) || final.completion_tokens > Number(fixtureOutputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid fixture usage');
+      return final;
+    };
     if (!stream) {
-      if (usage.prompt_tokens !== 3 || usage.completion_tokens !== 2 || usage.total_tokens !== 5 || pieces.length !== 2) {
-        await billing.release(reservationId, accountId);
-        throw new Error('Invalid fixture usage');
-      }
-      await billing.settle(reservationId, accountId, 3n, 2n);
-      return { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: pieces.join(''), refusal: null }, finish_reason: 'stop' }], usage };
+      let final: typeof usage;
+      try {
+        final = validatedUsage();
+        if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
+        await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens));
+      } catch (error) {
+        if (fenceAlive) await billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed');
+        throw error;
+      } finally { admission.release(); activeControllers.delete(controller); reply.raw.off('close', onClose); }
+      return { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: pieces.join(''), refusal: null }, finish_reason: 'stop' }], usage: final };
     }
 
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
     const send = (data: unknown) => reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
     let settled = false;
+    let iterator: AsyncGenerator<string> | undefined;
     try {
       const includeUsage = stream_options?.include_usage === true;
       let first = true;
       let output = '';
-      for await (const content of streamSource(2)) {
+      if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
+      iterator = streamSource(2, controller.signal);
+      const aborted = new Promise<never>((_, reject) => {
+        if (controller.signal.aborted) reject(new Error('Client disconnected'));
+        else controller.signal.addEventListener('abort', () => reject(new Error('Client disconnected')), { once: true });
+      });
+      while (true) {
+        if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
+        const next = await Promise.race([iterator.next(), aborted]);
+        if (next.done) break;
+        const content = next.value;
         if (reply.raw.destroyed) throw new Error('Client disconnected');
         output += content;
         if (output.length > pieces.join('').length || !pieces.join('').startsWith(output)) throw new Error('Fixture output exceeds verified bound');
@@ -182,16 +259,22 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
       }
       if (reply.raw.destroyed) throw new Error('Client disconnected');
       if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
-      await billing.settle(reservationId, accountId, 3n, 2n);
+      if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
+      const final = validatedUsage();
+      await billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens));
       settled = true;
       if (first) send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
       send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(includeUsage ? { usage: null } : {}) });
-      if (includeUsage) send({ ...base, object: 'chat.completion.chunk', choices: [], usage });
+      if (includeUsage) send({ ...base, object: 'chat.completion.chunk', choices: [], usage: final });
       reply.raw.end('data: [DONE]\n\n');
     } catch (error) {
-      if (!settled) try { await billing.release(reservationId, accountId); } catch (releaseError) { request.log.error(releaseError); }
+      if (!settled && fenceAlive) try { await billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed'); } catch (releaseError) { request.log.error(releaseError); }
       request.log.error(error);
       reply.raw.destroy();
+    } finally {
+      controller.abort();
+      if (iterator) await iterator.return(undefined).catch(error => request.log.error(error));
+      admission.release(); activeControllers.delete(controller); reply.raw.off('close', onClose);
     }
   });
   return app;

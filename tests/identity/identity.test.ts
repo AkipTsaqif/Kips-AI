@@ -5,8 +5,8 @@ import { setup } from '../helpers/setup.js';
 import { createSmtpMailer } from '../../apps/api/src/auth/mail.js';
 
 const f = await setup();
-const app = f.createTestApp();
-const root = await app.listen({ host: '127.0.0.1', port: 0 });
+let app = f.createTestApp();
+let root = await app.listen({ host: '127.0.0.1', port: 0 });
 after(async () => { await app.close(); await f.database.end(); });
 const post = (path: string, body: object, cookie?: string) => fetch(`${root}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:3000', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body), redirect: 'manual' });
 
@@ -27,6 +27,7 @@ test('verification, reset, session keys, isolation and revocation', async () => 
   const alice = await register('alice@example.test');
   const bob = await register('bob@example.test');
   const ownerId = (await f.database.query('SELECT id FROM "user" WHERE email = $1', ['alice@example.test'])).rows[0].id as string;
+  await app.close();
   const ownerApp = (await import('../../apps/api/src/app.js')).createApp({ auth: f.auth, database: f.database, baseURL: 'http://127.0.0.1:3000', ownerAccountId: ownerId });
   const ownerRoot = await ownerApp.listen({ host: '127.0.0.1', port: 0 });
   try {
@@ -45,7 +46,7 @@ test('verification, reset, session keys, isolation and revocation', async () => 
     assert.equal(versions.length, 2);
     assert.equal(versions[0].multiplier, '1844674407370.955161');
     assert.equal((await sendPrice('1.25')).status, 201);
-  } finally { await ownerApp.close(); }
+  } finally { await ownerApp.close(); app = f.createTestApp(); root = await app.listen({ host: '127.0.0.1', port: 0 }); }
   assert.equal((await fetch(`${root}/api/keys`)).status, 401);
   assert.equal((await post('/api/keys', {})).status, 401);
   assert.equal((await fetch(`${root}/api/keys`, { method: 'POST', headers: { cookie: alice } })).status, 403);
@@ -173,7 +174,8 @@ test('Google OAuth requires explicit linking and preserves the original account'
 });
 
 
-test('unexpected auth adapter errors are sanitized before logging and response', () => {
+test('unexpected auth adapter errors are sanitized before logging and response', async () => {
+  await app.close();
   const result = spawnSync(process.execPath, ['--import', 'tsx', 'tests/helpers/error-fixture.ts'], { encoding: 'utf8', env: process.env });
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');

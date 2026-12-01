@@ -22,6 +22,7 @@ try {
   if ((await database.query("SELECT 1 FROM pg_tables WHERE schemaname = 'public' LIMIT 1")).rowCount) throw new Error('Database must be empty');
   await database.query(await readFile('db/migrations/001_identity.sql', 'utf8'));
   await database.query(await readFile('db/migrations/002_billing.sql', 'utf8'));
+await database.query(await readFile('db/migrations/003_gateway.sql', 'utf8'));
   const mail: string[] = [];
   const auth = createAuth(database, baseURL, randomBytes(32).toString('hex'), { clientId: 'local-fixture', clientSecret: 'local-fixture' }, { async send(_to, _subject, url) { mail.push(url); } });
   const password = process.env.LOCAL_PRICING_PASSWORD || randomBytes(18).toString('base64url');

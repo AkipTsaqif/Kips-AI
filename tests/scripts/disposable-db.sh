@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 suite="$1"
-case "$suite" in identity|contract|billing) ;; *) echo 'Unknown suite' >&2; exit 1;; esac
+case "$suite" in identity|contract|billing|gateway) ;; *) echo 'Unknown suite' >&2; exit 1;; esac
 name="kips-test-$(node -e 'console.log(require("crypto").randomBytes(8).toString("hex"))')"
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || :; }
 trap cleanup EXIT HUP INT TERM
@@ -12,5 +12,5 @@ until docker exec "$name" pg_isready -U postgres -d kips_test >/dev/null 2>&1; d
   sleep 1
 done
 port=$(docker port "$name" 5432 | sed 's/.*://')
-case "$suite" in identity) testfile=identity ;; contract) testfile=openai ;; billing) testfile=store ;; esac
+case "$suite" in identity) testfile=identity ;; contract) testfile=openai ;; billing) testfile=store ;; gateway) testfile=integration ;; esac
 TEST_DATABASE_URL="postgres://postgres:local-test@127.0.0.1:$port/kips_test" npx tsx --test "tests/$suite/$testfile.test.ts"

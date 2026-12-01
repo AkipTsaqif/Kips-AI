@@ -4,12 +4,19 @@ import { MAX_UNITS, tokenCharge } from './fixed.js';
 
 type Reservation = { id: string; accountId: string; model: string; inputBound: bigint; outputBound: bigint };
 
-export function createBillingStore(db: Pool) {
+export function createBillingStore(db: Pool, generation?: () => string | undefined) {
   async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+      if (generation) {
+        const expected = generation();
+        if (!expected) throw new Error('Gateway unavailable');
+        const fence = await client.query('SELECT generation FROM gateway_fence WHERE singleton = true FOR SHARE');
+        if (fence.rows[0]?.generation !== expected) throw new Error('Gateway ownership lost');
+      }
       const result = await fn(client);
+      if (generation && !generation()) throw new Error('Gateway ownership lost');
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -68,13 +75,13 @@ export function createBillingStore(db: Pool) {
         const charge = tokenCharge(input, output, BigInt(row.multiplier));
         const hold = BigInt(row.hold_amount);
         if (charge > hold) throw new Error('Charge exceeds hold');
-        await client.query('UPDATE billing_reservation SET status = $1, input_tokens = $2, output_tokens = $3, charge = $4 WHERE id = $5', ['settled', input.toString(), output.toString(), charge.toString(), id]);
+        await client.query(`UPDATE billing_reservation SET outcome = 'completed', status = $1, input_tokens = $2, output_tokens = $3, charge = $4 WHERE id = $5`, ['settled', input.toString(), output.toString(), charge.toString(), id]);
         await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [(hold - charge).toString(), accountId]);
         await client.query("INSERT INTO billing_ledger (id, user_id, reservation_id, amount, kind) VALUES ($1,$2,$3,$4,'charge')", [randomUUID(), accountId, id, (-charge).toString()]);
         return { charge };
       });
     },
-    async release(id: string, accountId: string) {
+    async release(id: string, accountId: string, outcome: 'interrupted' | 'failed' | 'recovered' = 'interrupted') {
       return transaction(async client => {
         await lockAccount(client, accountId);
         const result = await client.query('SELECT status, hold_amount FROM billing_reservation WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, accountId]);
@@ -82,7 +89,7 @@ export function createBillingStore(db: Pool) {
         const row = result.rows[0];
         if (row.status === 'released') return;
         if (row.status !== 'held') throw new Error('Reservation settled');
-        await client.query("UPDATE billing_reservation SET status = 'released' WHERE id = $1", [id]);
+        await client.query("UPDATE billing_reservation SET status = 'released', outcome = $2 WHERE id = $1", [id, outcome]);
         await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [row.hold_amount, accountId]);
       });
     },
