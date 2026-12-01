@@ -3,7 +3,7 @@ import { test, expect } from './fixture.js';
 test('customer submits a ShopeePay receipt reference and stays pending until owner approval', async ({ page }) => {
   let status: 'pending' | 'claimed' | 'paid' = 'pending';
   let claimBody: unknown;
-  const order = () => ({ id: 'manual-1', status, amountIdr: 10000, credits: '5', createdAt: '2025-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', qrisPayload: null, manualReview: true });
+  const order = () => ({ id: 'manual-1', status, amountIdr: 10000, credits: '5', createdAt: '2025-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', qrisPayload: status === 'pending' ? 'synthetic:qr' : null, manualReview: true });
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -24,7 +24,7 @@ test('customer submits a ShopeePay receipt reference and stays pending until own
   await page.getByRole('button', { name: 'Get quote' }).click();
   await page.getByRole('button', { name: 'Create payment' }).click();
   await expect(page.getByRole('heading', { name: 'ShopeePay manual review' })).toBeVisible();
-  await expect(page.locator('svg[role="img"]')).toHaveCount(0);
+  await expect(page.locator('svg[role="img"]')).toHaveCount(1);
   await expect(page.getByText('not evidence that settlement has been verified')).toBeVisible();
   await page.getByLabel('ShopeePay receipt transaction reference').fill('payer-receipt-1');
   await page.getByRole('button', { name: 'Submit receipt reference' }).click();

@@ -76,7 +76,9 @@ function ManualPaymentOrder({ boundary, order, now, onOrder, onError }: { bounda
     const current = ++sequence.current;
     onError('');
     try {
-      const result = await api.claimOrder(order.id, reference);
+      await api.claimOrder(order.id, reference);
+      if (!active() || current !== sequence.current) return;
+      const result = await api.order(order.id);
       if (active() && current === sequence.current) onOrder(result);
     } catch (error) {
       if (active() && current === sequence.current) onError(message(error));
@@ -92,6 +94,7 @@ function ManualPaymentOrder({ boundary, order, now, onOrder, onError }: { bounda
     {manual ? <div className="manual-payment">
       <h3>ShopeePay manual review</h3>
       {order.status === 'pending' && !expiredByClock && <>
+        {order.qrisPayload && <QRCodeSVG value={order.qrisPayload} marginSize={4} size={256} title="Scan to pay with QRIS" />}
         <p>Complete the ShopeePay payment using the instructions for this order. After paying, enter the transaction reference shown on your ShopeePay receipt.</p>
         <p className="notice notice-warning"><strong>Important:</strong> the receipt reference is a payer-submitted reference, not evidence that settlement has been verified. An owner will check the merchant transaction and customer independently.</p>
         <form className="stack" onSubmit={claim}>

@@ -162,6 +162,10 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
         await client.query('COMMIT');
         return reply.code(200).send(claimView(existing.rows[0]));
       }
+      if ((await client.query('SELECT 1 FROM payment_manual_claim WHERE order_id=$1', [order.id])).rowCount) {
+        await rollback(client);
+        return reply.code(409).send({ error: 'order_already_claimed' });
+      }
       if (order.status !== 'pending') {
         await rollback(client);
         return reply.code(409).send({ error: 'order_not_pending' });
@@ -217,13 +221,12 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
     const limit = request.query.limit === undefined ? 50 : Number(request.query.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) return reply.code(400).send({ error: 'Invalid limit' });
 
-    let cursorTime: Date | null = null;
+    let cursorTime: string | null = null;
     if (request.query.cursor !== undefined) {
       if (!request.query.cursor) return reply.code(400).send({ error: 'Invalid cursor' });
-      const cursor = await options.database.query('SELECT claimed_at FROM payment_manual_claim WHERE id = $1', [request.query.cursor]);
+      const cursor = await options.database.query('SELECT claimed_at::text AS claimed_at FROM payment_manual_claim WHERE id = $1', [request.query.cursor]);
       if (!cursor.rowCount) return reply.code(400).send({ error: 'Invalid cursor' });
-      cursorTime = dateValue(cursor.rows[0].claimed_at);
-      if (!Number.isFinite(cursorTime.getTime())) return reply.code(400).send({ error: 'Invalid cursor' });
+      cursorTime = cursor.rows[0].claimed_at;
     }
 
     const result = await options.database.query(

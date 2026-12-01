@@ -8,6 +8,8 @@ case "$suite" in
   gateway) testpath=gateway/integration ;;
   e2e) testpath=e2e/customer-flow ;;
   portal-flow) testpath=e2e/portal-flow ;;
+  manual) testpath=payments/manual ;;
+  manual-flow) testpath=e2e/manual-payments ;;
   reconciliation) testpath=payments/reconciliation ;;
   *) echo 'Unknown suite' >&2; exit 1 ;;
 esac

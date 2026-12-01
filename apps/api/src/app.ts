@@ -1,3 +1,5 @@
+import { createShopeePayManualGateway } from './payments/shopeepay.js';
+import { manualShopeePayRoutes } from './payments/manual.js';
 import { paymentRoutes } from './payments/routes.js';
 import Fastify from 'fastify';
 import type { Auth } from './auth/auth.js';
@@ -21,7 +23,7 @@ type CompletionRequest = {
   stream_options?: { include_usage?: boolean };
 };
 
-type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'>;
+type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'> & { manualShopeePay?: { staticPayload: string } };
 
 export function createApp(options: { payments?: PaymentsConfig; auth: Auth; database: Pool; baseURL: string; ownerAccountId?: string; streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>; limits?: GatewayLimits; finalUsage?: () => typeof usage | null }) {
   const { auth, database, baseURL, streamSource = fixtureStream } = options;
@@ -97,13 +99,16 @@ export function createApp(options: { payments?: PaymentsConfig; auth: Auth; data
     catch { throw new Error('Session lookup failed'); }
   }
   if (options.payments) {
-    app.register(paymentRoutes, {
-      ...options.payments, database, baseURL,
-      sessionUser: async request => {
-        const current = await session(request);
-        return current?.user.emailVerified ? current.user.id : null;
-      },
-    });
+    const { manualShopeePay, gateway, ...terms } = options.payments;
+    const sessionUser = async (request: import('fastify').FastifyRequest) => {
+      const current = await session(request);
+      return current?.user.emailVerified ? current.user.id : null;
+    };
+    if (manualShopeePay && (gateway || !options.ownerAccountId)) throw new Error('Manual ShopeePay needs an owner and cannot use an automated gateway');
+    if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
+    app.register(paymentRoutes, { ...terms, database, baseURL, sessionUser,
+      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload) : gateway });
+    if (manualShopeePay) app.register(manualShopeePayRoutes, { database, baseURL, sessionUser, ownerAccountId: options.ownerAccountId! });
   }
   async function requireVerifiedSession(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
     const current = await session(request);

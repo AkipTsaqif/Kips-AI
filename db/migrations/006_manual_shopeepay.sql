@@ -3,7 +3,7 @@
 -- possible until the owner verifies the merchant transaction.
 CREATE TABLE payment_manual_claim (
   id text PRIMARY KEY,
-  order_id text NOT NULL REFERENCES payment_order (id),
+  order_id text NOT NULL UNIQUE REFERENCES payment_order (id),
   user_id text NOT NULL REFERENCES "user" (id),
   payer_reference text NOT NULL CHECK (length(payer_reference) BETWEEN 1 AND 256),
   payer_reference_normalized text NOT NULL CHECK (length(payer_reference_normalized) BETWEEN 1 AND 256),

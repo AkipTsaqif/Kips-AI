@@ -3,16 +3,14 @@ import { strict as assert } from 'node:assert';
 import Fastify from 'fastify';
 import type pg from 'pg';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { prepareDatabase } from './prerequisite.js';
+import { setup } from '../helpers/setup.js';
 import { manualShopeePayRoutes } from '../../apps/api/src/payments/manual.js';
 
 let db: pg.Pool;
 
 before(async () => {
-  db = await prepareDatabase(process.env);
-  await db.query(await readFile('db/migrations/006_manual_shopeepay.sql', 'utf8'));
-  await db.query(`INSERT INTO "user" (id, name, email, "emailVerified") VALUES ('owner', 'Owner', 'owner@test.invalid', true)`);
+  db = (await setup()).database;
+  for (const id of ['a','b','owner']) await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ($1,$1,$2,true)`, [id, `${id}@test.invalid`]);
 });
 
 after(async () => { await db?.end(); });
@@ -57,6 +55,7 @@ test('manual claims are scoped, references are verified, ambiguity is held, and 
     const claimA = await post(`/api/payments/orders/${orderA}/claim`, { payerReference: ' PAY-A ' }, 'a');
     assert.equal(claimA.statusCode, 201);
     assert.equal((await post(`/api/payments/orders/${orderA}/claim`, { payerReference: 'pay-a' }, 'a')).statusCode, 200);
+    assert.equal((await post(`/api/payments/orders/${orderA}/claim`, { payerReference: 'different-ref' }, 'a')).statusCode, 409);
     const claimAId = claimA.json().claimId as string;
 
     const claimB = await post(`/api/payments/orders/${orderB}/claim`, { payerReference: 'pay-B' }, 'b');
@@ -77,7 +76,7 @@ test('manual claims are scoped, references are verified, ambiguity is held, and 
     assert.equal((await post(`/api/owner/payments/claims/${claimAId}/approve`, { transactionRef: ' PAY-A ', amountIdr: 10 }, 'owner')).json().status, 'paid');
     assert.equal((await post(`/api/owner/payments/claims/${claimAId}/approve`, { transactionRef: 'pay-a', amountIdr: 10 }, 'owner')).json().status, 'paid');
 
-    assert.equal((await post(`/api/owner/payments/claims/${claimBId}/approve`, { transactionRef: 'pay-a', amountIdr: 10 }, 'owner')).json().error, 'transaction_reference_used');
+    assert.equal((await post(`/api/owner/payments/claims/${claimBId}/approve`, { transactionRef: 'pay-a', amountIdr: 10 }, 'owner')).json().error, 'reference_mismatch');
     assert.equal((await post(`/api/owner/payments/claims/${claimBId}/approve`, { transactionRef: 'pay-B', amountIdr: 10 }, 'owner')).json().status, 'paid');
 
     const duplicateOne = await post(`/api/payments/orders/${ambiguousA}/claim`, { payerReference: 'REUSED-42' }, 'a');

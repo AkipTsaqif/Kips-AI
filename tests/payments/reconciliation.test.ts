@@ -16,6 +16,7 @@ before(async () => {
   }
   await db.query("INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ('historic-1','legacy','legacy-order','1','IDR','mismatch'),('historic-2','legacy','legacy-order','1','IDR','mismatch')");
   await db.query(await readFile('db/migrations/005_payment_reconciliation_identity.sql', 'utf8'));
+  await db.query(await readFile('db/migrations/006_manual_shopeepay.sql', 'utf8'));
   await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true)`);
 });
 

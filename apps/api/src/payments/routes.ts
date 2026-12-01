@@ -31,7 +31,11 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
   const validAmount = (amount: unknown): amount is number => typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= options.minIdr && amount <= options.maxIdr;
   const user = (request: FastifyRequest) => options.sessionUser(request);
   const origin = (request: FastifyRequest) => request.headers.origin === options.baseURL;
-  const present = (row: { id: string; amount_idr: string; credits: string; status: string; created_at: Date; expires_at: Date; qris_payload: string | null }) => ({ id: row.id, amountIdr: Number(row.amount_idr), credits: formatUnits(BigInt(row.credits)), status: row.status === 'pending' && row.expires_at <= now() ? 'expired' : row.status, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: row.status === 'pending' && row.expires_at > now() ? row.qris_payload : null });
+  const readOrder = `SELECT payment_order.*, EXISTS (SELECT 1 FROM payment_manual_claim c WHERE c.order_id=payment_order.id) AS claimed FROM payment_order`;
+  const present = (row: { id: string; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null }) => {
+    const status = row.status !== 'pending' ? row.status : row.claimed ? 'claimed' : row.expires_at <= now() ? 'expired' : 'pending';
+    return { id: row.id, amountIdr: Number(row.amount_idr), credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
+  };
   const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
   app.get('/api/payments/options', async () => ({ presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr }));
   app.post<{ Body: { amountIdr?: unknown } }>('/api/payments/quote', async (request, reply) => {
@@ -56,7 +60,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       const quotes = await client.query('SELECT * FROM payment_quote WHERE id=$1 AND user_id=$2 FOR UPDATE', [request.body.quoteId, account]);
       const q = quotes.rows[0];
       if (!q) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Quote not found' }); }
-      const existing = await client.query('SELECT * FROM payment_order WHERE quote_id=$1', [q.id]);
+      const existing = await client.query(`${readOrder} WHERE quote_id=$1`, [q.id]);
       if (existing.rowCount) { await client.query('COMMIT'); return present(existing.rows[0]); }
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       const id = randomUUID();
@@ -80,14 +84,14 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       if (!found.rowCount) return reply.code(400).send({ error: 'Invalid cursor' });
       cursor = request.query.cursor;
     }
-    const result = await database.query('SELECT * FROM payment_order WHERE user_id=$1 AND ($2::text IS NULL OR (created_at,id)<(SELECT created_at,id FROM payment_order WHERE id=$2 AND user_id=$1)) ORDER BY created_at DESC,id DESC LIMIT $3', [account, cursor, limit + 1]);
+    const result = await database.query(`${readOrder} WHERE user_id=$1 AND ($2::text IS NULL OR (created_at,id)<(SELECT created_at,id FROM payment_order WHERE id=$2 AND user_id=$1)) ORDER BY created_at DESC,id DESC LIMIT $3`, [account, cursor, limit + 1]);
     const rows = result.rows.slice(0, limit);
     return { items: rows.map(present), nextCursor: result.rows.length > limit ? rows[rows.length - 1].id : null };
   });
   app.get<{ Params: { id: string } }>('/api/payments/orders/:id', async (request, reply) => {
     const account = await user(request);
     if (!account) return reply.code(401).send({ error: 'Verified session required' });
-    const result = await database.query('SELECT * FROM payment_order WHERE id=$1 AND user_id=$2', [request.params.id, account]);
+    const result = await database.query(`${readOrder} WHERE id=$1 AND user_id=$2`, [request.params.id, account]);
     return result.rowCount ? present(result.rows[0]) : reply.code(404).send({ error: 'Order not found' });
   });
   app.post('/api/payments/confirmations', async (request, reply) => {

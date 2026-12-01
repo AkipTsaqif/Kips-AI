@@ -10,7 +10,7 @@ import { chromium, expect, type BrowserContext, type Page } from '@playwright/te
 import { createAuth } from '../../apps/api/src/auth/auth.js';
 import { createApp } from '../../apps/api/src/app.js';
 
-type Confirmation = { provider: string; orderId: string; amountIdr: string; currency: string };
+import { SYNTHETIC_MERCHANT_QRIS } from '../helpers/synthetic-qris.js';
 type Fixture = Awaited<ReturnType<typeof setupFixture>>;
 
 test('real backend customer portal flow stays private across accounts', { timeout: 55_000 }, async () => {
@@ -21,7 +21,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
   let apiTarget: string | undefined;
   let contextA: BrowserContext | undefined;
   let contextB: BrowserContext | undefined;
-  let confirmed: Confirmation | null = null;
+  let ownerContext: BrowserContext | undefined;
 
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
@@ -39,7 +39,10 @@ test('real backend customer portal flow stays private across accounts', { timeou
       { async send(to, subject, url) { fixture.messages.push({ to, subject, url }); } },
     );
 
-    app = createApp({
+    const owner = await auth.api.signUpEmail({ body: { name: 'Owner', email: 'owner@example.test', password: 'fixture-password-123' } });
+    const ownerToken = new URL((await waitForMail(fixture, 'owner@example.test')).url).searchParams.get('token')!;
+    await auth.api.verifyEmail({ query: { token: ownerToken } });
+    app = createApp({ ownerAccountId: owner.user.id,
       auth,
       database: fixture.database,
       baseURL: uiOrigin,
@@ -48,12 +51,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
         maxIdr: 100,
         creditsPerIdr: 1_000_000n,
         presets: [10],
-        gateway: {
-          provider: 'test',
-          instructions: async () => 'test-only:QR',
-          // Private test-only adapter: HTTP input cannot manufacture a verified event.
-          verify: async () => confirmed,
-        },
+        manualShopeePay: { staticPayload: SYNTHETIC_MERCHANT_QRIS },
       },
       streamSource: async function* (_outputCap, signal) {
         yield 'Hello';
@@ -84,15 +82,23 @@ test('real backend customer portal flow stays private across accounts', { timeou
     const orderId = /^Payment ([^:]+):/.exec(paymentLine ?? '')?.[1];
     assert.ok(orderId, 'portal did not render an order id');
 
-    // The UI made the order; only the private adapter can make the confirmation valid.
-    confirmed = { provider: 'test', orderId, amountIdr: '10', currency: 'IDR' };
-    const confirmationResponses = await Promise.all([
-      fetch(`${uiOrigin}/api/payments/confirmations`, { method: 'POST', headers: { origin: uiOrigin, 'content-type': 'application/json' }, body: '{}' }),
-      fetch(`${uiOrigin}/api/payments/confirmations`, { method: 'POST', headers: { origin: uiOrigin, 'content-type': 'application/json' }, body: '{}' }),
-    ]);
-    confirmed = null;
-    assert.deepEqual(confirmationResponses.map(response => response.status), [200, 200]);
-
+    // A reference alone is not settlement. The owner verifies it separately.
+    const reference = 'SYNTHETIC-RECEIPT-4242';
+    await pageA.getByLabel('ShopeePay receipt transaction reference').fill(reference);
+    await pageA.getByRole('button', { name: 'Submit receipt reference' }).click();
+    await expect(pageA.getByText(/^Receipt reference submitted/)).toBeVisible();
+    await expect(pageA.getByText(/^Available credits: 0$/)).toBeVisible();
+    await expect(pageA.locator('svg[role="img"]')).toHaveCount(0);
+    ownerContext = await browser.newContext();
+    const ownerPage = await ownerContext.newPage();
+    await signIn(ownerPage, uiOrigin, 'owner@example.test');
+    await ownerPage.goto(`${uiOrigin}/owner/payments`);
+    const claim = ownerPage.getByTestId(`claim-${orderId}`);
+    await expect(claim).toContainText(reference);
+    await claim.getByLabel(`Merchant transaction reference for ${orderId}`).fill(reference);
+    await claim.getByLabel(`Verified merchant amount for ${orderId}`).fill('10');
+    await claim.getByRole('button', { name: 'Approve verified payment' }).click();
+    await expect(claim).toHaveCount(0);
     await pageA.getByRole('button', { name: 'Refresh payment', exact: true }).click();
     await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: paid`))).toBeVisible();
     await expect(pageA.getByText(/^Available credits: 10$/)).toBeVisible();
@@ -187,6 +193,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(pageA.getByText(orderId, { exact: false })).toHaveCount(0);
     await expect(pageA.getByText(completedRequestId, { exact: true })).toHaveCount(0);
   } finally {
+    await ownerContext?.close();
     await contextA?.close();
     await contextB?.close();
     await browser?.close();
@@ -203,7 +210,7 @@ async function setupFixture() {
   try {
     const existing = await database.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     if (existing.rowCount) throw new Error('Test database is not empty');
-    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql']) {
+    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql']) {
       await database.query(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
     }
     return { database, messages: [] as { to: string; subject: string; url: string }[] };
@@ -293,7 +300,7 @@ function proxyApi(request: IncomingMessage, response: ServerResponse, targetOrig
 }
 
 async function serveAsset(root: string, path: string, response: ServerResponse) {
-  const file = path === '/' || path === '/reset' || path === '/owner/pricing'
+  const file = path === '/' || path === '/reset' || path === '/owner/pricing' || path === '/owner/payments'
     ? join(root, 'index.html')
     : path.startsWith('/assets/') ? join(root, normalize(path.slice(1))) : null;
   if (!file || !normalize(file).startsWith(normalize(root))) { response.writeHead(404); response.end(); return; }

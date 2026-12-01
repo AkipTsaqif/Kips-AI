@@ -42,11 +42,11 @@ export const api = {
   quote: (amountIdr: number) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr }),
   createOrder: (quoteId: string) => request<Order>('/api/payments/orders', 'POST', { quoteId }),
   order: (id: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}`),
-  claimOrder: (id: string, payerReference: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}/claim`, 'POST', { payerReference }),
+  claimOrder: (id: string, payerReference: string) => request<{claimId: string}>(`/api/payments/orders/${encodeURIComponent(id)}/claim`, 'POST', { payerReference }),
   orders: (cursor?: string) => request<Page<Order>>(page('/api/payments/orders', cursor)),
   calls: (cursor?: string) => request<Page<Call>>(page('/api/history/calls', cursor)),
   ownerClaims: (cursor?: string) => request<OwnerPaymentClaims>(page('/api/owner/payments/claims', cursor)),
-  approveOwnerClaim: (orderId: string, transactionRef: string, amountIdr: number) => request<Order>(`/api/owner/payments/claims/${encodeURIComponent(orderId)}/approve`, 'POST', { transactionRef, amountIdr }),
+  approveOwnerClaim: (orderId: string, transactionRef: string, amountIdr: number) => request<{status: string}>(`/api/owner/payments/claims/${encodeURIComponent(orderId)}/approve`, 'POST', { transactionRef, amountIdr }),
 };
 
 export function isCurrentSessionGeneration(generation: number) { return generation === sessionGeneration; }
