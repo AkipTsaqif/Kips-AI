@@ -1,3 +1,4 @@
+import { paymentRoutes } from './payments/routes.js';
 import Fastify from 'fastify';
 import type { Auth } from './auth/auth.js';
 import { createKeyStore } from './keys/keys.js';
@@ -20,7 +21,9 @@ type CompletionRequest = {
   stream_options?: { include_usage?: boolean };
 };
 
-export function createApp(options: { auth: Auth; database: Pool; baseURL: string; ownerAccountId?: string; streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>; limits?: GatewayLimits; finalUsage?: () => typeof usage | null }) {
+type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'>;
+
+export function createApp(options: { payments?: PaymentsConfig; auth: Auth; database: Pool; baseURL: string; ownerAccountId?: string; streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>; limits?: GatewayLimits; finalUsage?: () => typeof usage | null }) {
   const { auth, database, baseURL, streamSource = fixtureStream } = options;
   const keys = createKeyStore(database);
   let generation: string | undefined;
@@ -92,6 +95,15 @@ export function createApp(options: { auth: Auth; database: Pool; baseURL: string
     for (const [name, value] of Object.entries(request.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
     try { return await auth.api.getSession({ headers, query: { disableRefresh: true } }); }
     catch { throw new Error('Session lookup failed'); }
+  }
+  if (options.payments) {
+    app.register(paymentRoutes, {
+      ...options.payments, database, baseURL,
+      sessionUser: async request => {
+        const current = await session(request);
+        return current?.user.emailVerified ? current.user.id : null;
+      },
+    });
   }
   async function requireVerifiedSession(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
     const current = await session(request);
