@@ -151,7 +151,9 @@ export function OwnerPayments() {
 
   async function refresh() {
     const boundary = newBoundary();
-    setSession(undefined);
+    // Recheck on focus, but keep a signed-out form mounted while it is pending.
+    // Signed-in screens still disappear immediately until the account is verified.
+    setSession(previous => previous === null ? null : undefined);
     setError('');
     try {
       const verified = await api.session();

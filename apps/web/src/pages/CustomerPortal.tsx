@@ -146,7 +146,9 @@ export function CustomerPortal() {
   function newBoundary(): SessionBoundary { const boundaryGeneration = ++generation.current; advanceSessionGeneration(); return { isCurrent: () => boundaryGeneration === generation.current }; }
   async function refresh() {
     const boundary = newBoundary();
-    setSession(undefined); setError('');
+    // Recheck on focus, but keep a signed-out form mounted while it is pending.
+    // Signed-in screens still disappear immediately until the account is verified.
+    setSession(previous => previous === null ? null : undefined); setError('');
     try {
       const verified = await api.session();
       if (boundary.isCurrent()) setSession(verified && Date.parse(verified.session?.expiresAt ?? '') > Date.now() ? verified : null);
