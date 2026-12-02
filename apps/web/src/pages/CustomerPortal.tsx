@@ -1,24 +1,13 @@
 import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api, type Call, type Key, type Order, type Page } from '../api.js';
+import { api, type Call, type Order, type Page } from '../api.js';
 
 const message = (e: unknown) => e instanceof Error ? e.message : 'Request failed.';
 const unavailable = (value: string | number | null) => value === null ? 'Unavailable' : value;
 const date = (value: string) => new Date(value).toLocaleString();
 
 type SessionBoundary = { isCurrent(): boolean };
-
-function Keys({ boundary }: { boundary: SessionBoundary }) {
-  const [keys, setKeys] = useState<Key[]>([]); const [secret, setSecret] = useState(''); const [error, setError] = useState('');
-  const alive = useRef(true); const sequence = useRef(0); const busy = useRef(false); const [pending, setPending] = useState(false);
-  async function load() { const current = ++sequence.current; try { const result = await api.keys(); if (alive.current && boundary.isCurrent() && current === sequence.current) setKeys(result); } catch (e) { if (alive.current && boundary.isCurrent() && current === sequence.current) setError(message(e)); } }
-  useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; sequence.current++; }; }, []);
-  async function action(run: () => Promise<void>) { if (busy.current || !boundary.isCurrent()) return; busy.current = true; setPending(true); setError(''); try { await run(); } catch (e) { if (alive.current && boundary.isCurrent()) setError(message(e)); } finally { busy.current = false; if (alive.current) setPending(false); } }
-  return <section className="workspace-card keys-card"><p className="eyebrow">Access</p><h2>API keys</h2><p>Copy a new key now. It will not be shown again.</p><button disabled={pending} onClick={() => void action(async () => { setSecret(''); const created = await api.createKey(); if (!alive.current || !boundary.isCurrent()) return; setSecret(created.key); await load(); })}>Create key</button>
-    {secret && <div role="status"><p>New key (shown once):</p><code className="break-all">{secret}</code><button onClick={() => setSecret('')}>Dismiss key</button></div>}
-    <ul>{keys.map(key => <li key={key.id}><code>{key.id}</code> · {date(key.created_at)} · {key.revoked_at ? 'Revoked' : 'Active'} {!key.revoked_at && <button disabled={pending} onClick={() => void action(async () => { await api.revokeKey(key.id); if (alive.current && boundary.isCurrent()) await load(); })}>Revoke</button>}</li>)}</ul><p role="alert">{error}</p></section>;
-}
 
 function ManualPaymentOrder({ boundary, order, now, onOrder, onError }: { boundary: SessionBoundary; order: Order; now: number; onOrder: (order: Order) => void; onError: (error: string) => void }) {
   const [payerReference, setPayerReference] = useState('');
@@ -120,5 +109,5 @@ function History({ boundary }: { boundary: SessionBoundary }) {
 }
 
 export function CustomerPortal({session, error, checking, boundary}: VerifiedPortal) {
-  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="legacy-content shell customer-workspace"><header className="workspace-header"><p className="eyebrow">Account overview</p><h1>Your workspace</h1><p role="alert">{error}</p></header><Payments boundary={boundary} /><Keys boundary={boundary} /><History boundary={boundary} /></main>;
+  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="legacy-content shell customer-workspace"><header className="workspace-header"><p className="eyebrow">Account overview</p><h1>Your workspace</h1><p role="alert">{error}</p></header><Payments boundary={boundary} /><History boundary={boundary} /></main>;
 }

@@ -42,6 +42,9 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.getByRole('button', { name: 'Create payment' }).click().catch(() => {});
     await page.waitForTimeout(500);
     await page.screenshot({ path: `${out}/${name}-customer-order.png`, fullPage: true });
+    await page.goto('/keys');
+    await page.getByText('key_01JA1', { exact: true }).filter({ visible: true }).waitFor();
+    await page.screenshot({ path: `${out}/${name}-keys.png`, fullPage: true });
     await page.goto('/owner/payments'); await page.waitForTimeout(600);
     await page.screenshot({ path: `${out}/${name}-owner-payments.png`, fullPage: true });
     await page.goto('/owner/pricing'); await page.waitForTimeout(600);

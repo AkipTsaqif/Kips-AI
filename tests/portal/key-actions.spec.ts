@@ -37,9 +37,9 @@ test('coalesces rapid create clicks and allows a failed create to be retried', a
     return fulfillPortalShell(route);
   });
 
-  await page.goto('/');
+  await page.goto('/keys');
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
-  const keysSection = page.getByRole('heading', { name: 'API keys', exact: true }).locator('..');
+  const keysSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'API keys', exact: true }) });
   const create = keysSection.getByRole('button', { name: 'Create key', exact: true });
 
   await create.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); button.click(); });
@@ -91,14 +91,18 @@ test('coalesces rapid revoke clicks and allows a failed revoke to be retried', a
     return fulfillPortalShell(route);
   });
 
-  await page.goto('/');
+  await page.goto('/keys');
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
-  const keysSection = page.getByRole('heading', { name: 'API keys', exact: true }).locator('..');
-  const row = keysSection.locator('li').filter({ hasText: 'key-a' }).first();
+  const keysSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'API keys', exact: true }) });
+  const row = keysSection.getByTestId('key-key-a').filter({ visible: true });
   await expect(row).toContainText('Active');
   const revoke = row.getByRole('button', { name: 'Revoke', exact: true });
 
-  await revoke.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); button.click(); });
+  await revoke.click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  expect(revokeRequests).toBe(0);
+  await revoke.click();
+  await page.getByRole('button', { name: 'Revoke key' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); button.click(); });
   await expect.poll(() => revokeRequests).toBe(1);
   await expect(revoke).toBeDisabled();
 
@@ -106,13 +110,15 @@ test('coalesces rapid revoke clicks and allows a failed revoke to be retried', a
   await expect(keysSection.getByRole('alert')).toContainText('Request failed');
   await expect(revoke).toBeEnabled();
 
-  await revoke.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await revoke.click();
+  await page.getByRole('button', { name: 'Revoke key' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
   await expect.poll(() => revokeRequests).toBe(2);
   await expect(revoke).toBeDisabled();
 
   releaseSecond();
   await expect(row).toContainText('Revoked');
   await expect(row.getByRole('button', { name: 'Revoke', exact: true })).toHaveCount(0);
+  await expect(row).not.toContainText('Action:');
   expect(revokeRequests).toBe(2);
 });
 
@@ -138,7 +144,7 @@ test('does not reveal a late create response from the previous account', async (
     return fulfillPortalShell(route);
   });
 
-  await page.goto('/');
+  await page.goto('/keys');
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await page.getByRole('button', { name: 'Create key', exact: true }).click();
   await expect.poll(() => createRequests).toBe(1);
@@ -147,13 +153,28 @@ test('does not reveal a late create response from the previous account', async (
   user = 'bob';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
-  await expect(page.getByText('bob-key', { exact: true })).toBeVisible();
+  await expect(page.getByText('bob-key', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText('alice-secret', { exact: true })).toHaveCount(0);
 
   releaseCreate();
   await (await lateCreate).finished();
   await expect(page.getByText('alice-secret', { exact: true })).toHaveCount(0);
   await expect(page.getByText('bob-secret', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('bob-key', { exact: true })).toBeVisible();
+  await expect(page.getByText('bob-key', { exact: true }).filter({ visible: true })).toBeVisible();
   expect(createRequests).toBe(1);
+});
+
+
+test('long key IDs do not overflow on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: account('alice') });
+    if (path === '/api/keys') return route.fulfill({ json: [key('key-' + 'x'.repeat(250))] });
+    return fulfillPortalShell(route);
+  });
+  await page.goto('/keys');
+  await expect(page.getByRole('heading', { name: 'API keys' })).toBeVisible();
+  await expect(page.getByTestId(/^key-/).filter({ visible: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

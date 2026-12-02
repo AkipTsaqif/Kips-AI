@@ -11,6 +11,7 @@ import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
 import { usePortalSession } from './usePortalSession.js';
 import { CustomerPortal } from './pages/CustomerPortal.js';
+import { Keys } from './pages/Keys.js';
 import { Auth } from './pages/Auth.js';
 import { Button } from './ui/button.js';
 import { Workspace } from './Workspace.js';
@@ -46,7 +47,8 @@ function App() {
   const account = { ...portal, session: portal.session };
   return <div onClick={navigate}><Workspace key={account.session.user.id} path={path} {...account}>
     {path === '/owner/pricing' ? <OwnerPricing />
-      : path === '/owner/payments' ? <OwnerPayments {...account} /> : <CustomerPortal {...account} />}
+      : path === '/owner/payments' ? <OwnerPayments {...account} />
+      : path === '/keys' ? <Keys {...account} /> : <CustomerPortal {...account} />}
   </Workspace></div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

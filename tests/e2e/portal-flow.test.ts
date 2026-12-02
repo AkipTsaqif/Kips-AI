@@ -105,12 +105,13 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(pageA.getByText(/^Available credits: 10$/)).toBeVisible();
 
     // Key creation is real; the secret is then used against the real gateway in this context.
+    await navigate(pageA, 'API keys');
     const keysSectionA = section(pageA, 'API keys');
     await keysSectionA.getByRole('button', { name: 'Create key', exact: true }).click();
     const secret = await keysSectionA.locator('[role="status"]').filter({ hasText: 'New key (shown once)' }).locator('code').textContent();
     assert.ok(secret);
     assert.match(secret, /^kips_[A-Za-z0-9_-]{43}$/);
-    const keyId = await keysSectionA.locator('ul li code').first().textContent();
+    const keyId = await keysSectionA.getByTestId(/^key-/).filter({ visible: true }).locator('code').first().textContent();
     assert.ok(keyId, 'created key was not listed');
 
     const completed = await pageA.evaluate(async (key) => {
@@ -124,6 +125,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     assert.equal(completed.status, 200);
     assert.equal(completed.body.usage?.total_tokens, 5);
 
+    await navigate(pageA, 'Overview');
     await pageA.reload();
     await expect(pageA.getByText(/^Available credits: 5$/)).toBeVisible();
     await expect(pageA.locator('li.record')).toHaveCount(1);
@@ -172,15 +174,16 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await pageB.reload();
     await expect(pageB.getByText(/^Available credits: 0$/)).toBeVisible();
     // B is isolated both in a separate browser context and when A's page switches accounts.
-    const keysSectionB = section(pageB, 'API keys');
     const paymentsSectionB = section(pageB, 'Balance and top-up');
     const historySectionB = section(pageB, 'Call history');
-    await expect(keysSectionB.locator('ul li')).toHaveCount(0);
     await expect(paymentsSectionB.locator('li')).toHaveCount(0);
     await expect(historySectionB.locator('li.record')).toHaveCount(0);
-    await expect(pageB.getByText(keyId, { exact: true })).toHaveCount(0);
     await expect(pageB.getByText(orderId, { exact: false })).toHaveCount(0);
     await expect(pageB.getByText(completedRequestId, { exact: true })).toHaveCount(0);
+    await navigate(pageB, 'API keys');
+    await expect(pageB.getByText('No API keys')).toBeVisible();
+    await expect(section(pageB, 'API keys').getByTestId(/^key-/)).toHaveCount(0);
+    await expect(pageB.getByText(keyId, { exact: true })).toHaveCount(0);
 
     await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await pageA.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -190,12 +193,14 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(pageA.locator('.app-sidebar').getByText('b@example.test', { exact: true })).toBeVisible();
     await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await expect(pageA.getByText(/^Available credits: 0$/)).toBeVisible();
-    await expect(section(pageA, 'API keys').locator('ul li')).toHaveCount(0);
     await expect(section(pageA, 'Balance and top-up').locator('li')).toHaveCount(0);
     await expect(section(pageA, 'Call history').locator('li.record')).toHaveCount(0);
-    await expect(pageA.getByText(keyId, { exact: true })).toHaveCount(0);
     await expect(pageA.getByText(orderId, { exact: false })).toHaveCount(0);
     await expect(pageA.getByText(completedRequestId, { exact: true })).toHaveCount(0);
+    await navigate(pageA, 'API keys');
+    await expect(pageA.getByText('No API keys')).toBeVisible();
+    await expect(section(pageA, 'API keys').getByTestId(/^key-/)).toHaveCount(0);
+    await expect(pageA.getByText(keyId, { exact: true })).toHaveCount(0);
   } finally {
     await ownerContext?.close();
     await contextA?.close();
@@ -222,6 +227,13 @@ async function setupFixture() {
     await database.end();
     throw error;
   }
+}
+
+async function navigate(page: Page, linkName: string) {
+  const menu = page.getByRole('button', { name: 'Open navigation' });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole('link', { name: linkName, exact: true }).click();
+  await expect(page.getByRole('heading', { name: linkName === 'Overview' ? 'Your workspace' : linkName, exact: true })).toBeVisible();
 }
 
 function section(page: Page, heading: string) {

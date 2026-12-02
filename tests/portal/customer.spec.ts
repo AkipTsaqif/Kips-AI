@@ -43,14 +43,30 @@ test('session revalidation removes the previous account and its revealed key', a
     if (path === '/api/payments/orders' || path === '/api/history/calls') return route.fulfill({ json: { items: [], nextCursor: null } });
     return route.fulfill({ status: 404 });
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Create key' }).click();
+  await page.goto('/keys'); await page.getByRole('button', { name: 'Create key' }).click();
   await expect(page.getByText('secret-a')).toBeVisible();
   user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
-  await expect(page.getByText('secret-a')).toHaveCount(0); await expect(page.getByText('123', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('secret-a')).toHaveCount(0);
   user = null; await page.evaluate(() => window.dispatchEvent(new Event('portal:unauthorized')));
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(page.getByText('bob@example.test', { exact: false })).toHaveCount(0);
+});
+
+test('session revalidation replaces the previous account balance on Overview', async ({ page }) => {
+  let user = 'alice';
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: user, email: `${user}@example.test` } } });
+    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: user === 'alice' ? '123' : '456' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto('/');
+  await expect(page.getByText('Available credits: 123')).toBeVisible();
+  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Available credits: 456')).toBeVisible();
+  await expect(page.getByText('Available credits: 123')).toHaveCount(0);
 });
 
 test('reset token takes precedence over a signed-in session', async ({ page }) => {

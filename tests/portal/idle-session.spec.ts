@@ -32,6 +32,8 @@ test('session expiry clears private data without focus and ignores late response
 
   await page.goto('/');
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
+  await page.locator('.mobile-menu-button').click();
+  await page.getByRole('link', { name: 'API keys' }).click();
   await page.getByRole('button', { name: 'Create key' }).click();
   await expect(page.getByText('revealed-secret', { exact: true })).toBeVisible();
 
@@ -48,6 +50,26 @@ test('session expiry clears private data without focus and ignores late response
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(page.getByText('old-key', { exact: true })).toHaveCount(0);
   await expect(page.getByText('123', { exact: true })).toHaveCount(0);
+});
+
+test('session expiry ignores a late balance response while Overview remains mounted', async ({ page }) => {
+  await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') });
+  let requests = 0; let balanceRequested = false; let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: ++requests === 1 ? { user: { id: 'alice', email: 'alice@example.test' }, session: { expiresAt: '2025-01-01T00:00:05Z' } } : null });
+    if (path === '/api/balance') { balanceRequested = true; await gate; return route.fulfill({ json: { availableCredits: '123' } }); }
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto('/'); await expect.poll(() => balanceRequested).toBe(true);
+  await page.clock.fastForward(5000);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  const response = page.waitForResponse(r => r.url().endsWith('/api/balance'));
+  release(); await (await response).finished();
+  await expect(page.getByText('Available credits: 123')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 });
 
 for (const expiry of [null, 'invalid', '2000-01-01T00:00:00Z']) {
