@@ -13,15 +13,17 @@ test('history and payment cursors remain opaque and account comes from the cooki
   assert.ok(requests.every(r => r.init?.credentials === 'same-origin' && r.init.cache === 'no-store'));
 });
 
-test('manual ShopeePay contracts keep payer and merchant references separate', async () => {
+test('manual ShopeePay contracts: claim has no reference, approval sends amount and optional merchant id', async () => {
   const requests: { url: string; init?: RequestInit }[] = [];
-  globalThis.fetch = async (input, init) => { requests.push({ url: String(input), init }); return Response.json({ id: 'order-1', status: 'claimed', amountIdr: 10000, credits: '5', createdAt: '2030-01-01T00:00:00Z', expiresAt: '2030-01-01T01:00:00Z', qrisPayload: null, manualReview: true }); };
-  await api.claimOrder('order-1', 'payer-receipt-1');
-  await api.approveOwnerClaim('order-1', 'merchant-record-1', 10000);
+  globalThis.fetch = async (input, init) => { requests.push({ url: String(input), init }); return Response.json({ status: 'paid' }); };
+  await api.claimOrder('order-1');
+  await api.approveOwnerOrder('order-1', 10137, 'merchant-record-1');
+  await api.approveOwnerOrder('order-2', 10042);
   assert.equal(requests[0].url, '/api/payments/orders/order-1/claim');
-  assert.deepEqual(JSON.parse(String(requests[0].init?.body)), { payerReference: 'payer-receipt-1' });
-  assert.equal(requests[1].url, '/api/owner/payments/claims/order-1/approve');
-  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { transactionRef: 'merchant-record-1', amountIdr: 10000 });
+  assert.deepEqual(JSON.parse(String(requests[0].init?.body)), {});
+  assert.equal(requests[1].url, '/api/owner/payments/orders/order-1/approve');
+  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { amountIdr: 10137, transactionRef: 'merchant-record-1' });
+  assert.deepEqual(JSON.parse(String(requests[2].init?.body)), { amountIdr: 10042 });
 });
 
 test('quotes and orders use server contracts and fail on unavailable payments', async () => {

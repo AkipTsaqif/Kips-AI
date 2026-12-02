@@ -366,7 +366,7 @@ test('same amount after paid creates another order with a fresh quote', async ({
   expect(created).toEqual(['q1', 'q2']); expect(quotes).toBe(2);
 });
 
-test('claim is single-flight and changing order clears reference while open beats refresh', async ({ page }) => {
+test('claim is single-flight and opening another order beats a late refresh', async ({ page }) => {
   const expiry = '2099-01-01T00:00:00Z'; let claims = 0; let refreshes = 0;
   let releaseClaim!: () => void; const claimGate = new Promise<void>(resolve => { releaseClaim = resolve; });
   let releaseRefresh!: () => void; const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
@@ -384,12 +384,11 @@ test('claim is single-flight and changing order clears reference while open beat
   });
   await page.goto('/top-up');
   await page.getByTestId('payment-one').filter({ visible: true }).getByRole('button', { name: 'Open payment' }).click();
-  const reference = page.getByLabel('ShopeePay receipt transaction reference'); await reference.fill('receipt');
-  await page.getByRole('button', { name: 'Submit receipt reference' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await page.getByRole('button', { name: "I've paid" }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
   await expect.poll(() => claims).toBe(1);
   await page.getByRole('button', { name: 'Refresh payment' }).click(); await expect.poll(() => refreshes).toBe(2);
   await page.getByTestId('payment-two').filter({ visible: true }).getByRole('button', { name: 'Open payment' }).click();
-  await expect(page.getByText('Payment two: pending')).toBeAttached(); await expect(reference).toHaveValue('');
+  await expect(page.getByText('Payment two: pending')).toBeAttached();
   const late = page.waitForResponse(response => response.url().endsWith('/api/payments/orders/one') && response.request().method() === 'GET');
   releaseRefresh(); await (await late).finished(); releaseClaim();
   await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));

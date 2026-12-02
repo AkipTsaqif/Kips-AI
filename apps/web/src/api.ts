@@ -6,10 +6,10 @@ export type Session = { user: { id: string; email: string }; session?: { expires
 export type Key = { id: string; created_at: string; revoked_at: string | null };
 export type Call = { requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
 export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired';
-export type Order = { id: string; status: OrderStatus; amountIdr: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
+export type Order = { id: string; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
 export type Page<T> = { items: T[]; nextCursor: string | null };
-export type OwnerPaymentClaim = { orderId: string; userId: string; amountIdr: number; credits: string; claimedAt: string; payerReference: string };
-export type OwnerPaymentClaims = { items: OwnerPaymentClaim[]; nextCursor?: string | null };
+export type OwnerPaymentOrder = { orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
+export type OwnerPaymentOrders = { items: OwnerPaymentOrder[]; nextCursor?: string | null };
 
 export class ApiError extends Error {
   status: number;
@@ -81,11 +81,14 @@ export const api = {
   quote: (amountIdr: number) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr }),
   createOrder: (quoteId: string) => request<Order>('/api/payments/orders', 'POST', { quoteId }),
   order: (id: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}`),
-  claimOrder: (id: string, payerReference: string) => request<{claimId: string}>(`/api/payments/orders/${encodeURIComponent(id)}/claim`, 'POST', { payerReference }),
+  claimOrder: (id: string) => request<{claimId: string}>(`/api/payments/orders/${encodeURIComponent(id)}/claim`, 'POST', {}),
+  paymentContact: () => request<{ whatsappNumber: string | null }>('/api/payments/contact'),
+  ownerPaymentContact: () => request<{ whatsappNumber: string | null }>('/api/owner/payment-contact'),
+  setOwnerPaymentContact: (whatsappNumber: string) => request<{ whatsappNumber: string | null }>('/api/owner/payment-contact', 'POST', { whatsappNumber }),
   orders: (cursor?: string) => request<Page<Order>>(page('/api/payments/orders', cursor)),
   calls: (cursor?: string) => request<Page<Call>>(page('/api/history/calls', cursor)),
-  ownerClaims: (cursor?: string) => request<OwnerPaymentClaims>(page('/api/owner/payments/claims', cursor)),
-  approveOwnerClaim: (orderId: string, transactionRef: string, amountIdr: number) => request<{status: string}>(`/api/owner/payments/claims/${encodeURIComponent(orderId)}/approve`, 'POST', { transactionRef, amountIdr }),
+  ownerPaymentOrders: (cursor?: string) => request<OwnerPaymentOrders>(page('/api/owner/payments/orders', cursor)),
+  approveOwnerOrder: (orderId: string, amountIdr: number, transactionRef?: string) => request<{status: string}>(`/api/owner/payments/orders/${encodeURIComponent(orderId)}/approve`, 'POST', transactionRef ? { amountIdr, transactionRef } : { amountIdr }),
 };
 
 export function isCurrentSessionGeneration(generation: number) { return generation === sessionGeneration; }

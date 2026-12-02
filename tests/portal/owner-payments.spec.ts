@@ -1,61 +1,93 @@
 import { test, expect } from './fixture.js';
 
-test('owner manually verifies a ShopeePay claim without prefilled merchant fields', async ({ page }) => {
-  let approvedBody: unknown;
+const ITEM = { orderId: 'order-1', reference: 'KP-ORDER001', userId: 'customer-1', email: 'customer@example.test', amountIdr: 10137, uniqueCodeIdr: 137, baseAmountIdr: 10000, credits: '5', createdAt: '2025-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', claimedAt: '2025-01-01T00:01:00Z', payerReference: null, reviewRequired: false };
+
+test('owner approves an open top-up by its unique amount; merchant ID is optional', async ({ page }) => {
+  const approvals: unknown[] = [];
+  let contact: unknown;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
-    if (path === '/api/owner/payments/claims' && request.method() === 'GET') return route.fulfill({ json: { items: [{ orderId: 'order-1', userId: 'customer-1', amountIdr: 10000, credits: '5', claimedAt: '2025-01-01T00:00:00Z', payerReference: 'payer-receipt-1' }], nextCursor: null } });
-    if (path === '/api/owner/payments/claims/order-1/approve') {
-      approvedBody = request.postDataJSON();
-      return route.fulfill({ json: { id: 'order-1', status: 'paid', amountIdr: 10000, credits: '5', createdAt: '2025-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', qrisPayload: null, manualReview: true } });
-    }
+    if (path === '/api/owner/payments/orders' && request.method() === 'GET') return route.fulfill({ json: { items: [ITEM, { ...ITEM, orderId: 'order-2', reference: 'KP-ORDER002', amountIdr: 10042, uniqueCodeIdr: 42, claimedAt: null }], nextCursor: null } });
+    if (path.startsWith('/api/owner/payments/orders/') && path.endsWith('/approve')) { approvals.push([path, request.postDataJSON()]); return route.fulfill({ json: { status: 'paid' } }); }
+    if (path === '/api/owner/payment-contact' && request.method() === 'GET') return route.fulfill({ json: { whatsappNumber: null } });
+    if (path === '/api/owner/payment-contact') { contact = request.postDataJSON(); return route.fulfill({ status: 201, json: { whatsappNumber: '6281234567890' } }); }
     if (path === '/api/auth/sign-out') return route.fulfill({ json: {} });
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/payments');
-  await expect(page.getByRole('heading', { name: 'Manual ShopeePay claims' })).toBeVisible();
-  const row = page.getByTestId('claim-order-1');
-  await expect(row).toContainText('payer-receipt-1');
-  await expect(row.getByLabel('Merchant transaction reference for order-1')).toHaveValue('');
-  await expect(row.getByLabel('Verified merchant amount for order-1')).toHaveValue('');
-  await expect(row).toContainText('not evidence of settlement');
-  await row.getByLabel('Merchant transaction reference for order-1').fill('merchant-record-1');
-  await row.getByLabel('Verified merchant amount for order-1').fill('10000');
-  await row.getByRole('button', { name: 'Approve verified payment' }).click();
-  await expect.poll(() => approvedBody).toEqual({ transactionRef: 'merchant-record-1', amountIdr: 10000 });
-  await expect(page.getByTestId('claim-order-1')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Open top-ups' })).toBeVisible();
+  await expect(page.getByText('1 marked paid · 2 open')).toBeVisible();
+  const row = page.getByTestId('order-order-1');
+  await expect(row.getByTestId('order-amount')).toHaveText('Rp 10,137');
+  await expect(row).toContainText('Rp 10,000 + Rp 137 unique code');
+  await expect(row).toContainText('customer@example.test');
+  await expect(row).toContainText('claimed');
+  await row.getByLabel('Merchant transaction ID for KP-ORDER001').fill('merchant-record-1');
+  await row.getByRole('button', { name: 'Approve Rp 10,137' }).click();
+  await expect(page.getByTestId('order-order-1')).toHaveCount(0);
+  const second = page.getByTestId('order-order-2');
+  await expect(second).toContainText('Not yet');
+  await second.getByRole('button', { name: 'Approve Rp 10,042' }).click();
+  await expect(page.getByTestId('order-order-2')).toHaveCount(0);
+  expect(approvals).toEqual([
+    ['/api/owner/payments/orders/order-1/approve', { amountIdr: 10137, transactionRef: 'merchant-record-1' }],
+    ['/api/owner/payments/orders/order-2/approve', { amountIdr: 10042 }],
+  ]);
+  await expect(page.getByText('No WhatsApp number set.')).toBeVisible();
+  await page.getByLabel('WhatsApp number').fill('0812 3456 7890');
+  await page.getByRole('button', { name: 'Save number' }).click();
+  await expect.poll(() => contact).toEqual({ whatsappNumber: '0812 3456 7890' });
+  await expect(page.getByLabel('WhatsApp number')).toHaveValue('6281234567890');
 });
 
-test('owner claims do not remain visible after stale session revalidation', async ({ page }) => {
+test('owner approval errors are explained', async ({ page }) => {
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [ITEM], nextCursor: null } });
+    if (path === '/api/owner/payments/orders/order-1/approve') return route.fulfill({ status: 409, json: { error: 'transaction_reference_used' } });
+    if (path === '/api/owner/payment-contact') return route.fulfill({ json: { whatsappNumber: '6281234567890' } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/payments');
+  const row = page.getByTestId('order-order-1');
+  await row.getByLabel('Merchant transaction ID for KP-ORDER001').fill('dup');
+  await row.getByRole('button', { name: 'Approve Rp 10,137' }).click();
+  await expect(row).toContainText('already used for another order');
+  await expect(page.getByTestId('order-order-1')).toHaveCount(1);
+});
+
+test('owner orders do not remain visible after stale session revalidation', async ({ page }) => {
   let signedIn = true;
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: signedIn ? { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } : null });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [{ orderId: 'private-order', userId: 'private-customer', amountIdr: 10000, credits: '5', claimedAt: '2025-01-01T00:00:00Z', payerReference: 'private-receipt' }], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [{ ...ITEM, orderId: 'private-order', email: 'private-customer@example.test' }], nextCursor: null } });
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/payments');
-  await expect(page.getByText('private-receipt')).toBeVisible();
+  await expect(page.getByText('private-customer@example.test')).toBeVisible();
   signedIn = false;
   await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-  await expect(page.getByText('private-receipt')).toHaveCount(0);
+  await expect(page.getByText('private-customer@example.test')).toHaveCount(0);
 });
 
-test('mobile claim details and warning stack without overflow', async ({ page }) => {
+test('mobile order details and approval form stack without overflow', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [{ orderId: 'order-1', userId: 'customer-1', amountIdr: 10000, credits: '5', claimedAt: '2025-01-01T00:00:00Z', payerReference: 'payer-receipt-1' }], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [ITEM], nextCursor: null } });
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/payments');
-  const claim = page.getByTestId('claim-order-1');
-  await expect(claim).toContainText('payer-receipt-1');
-  const details = await claim.getByTestId('claim-details').boundingBox();
+  const claim = page.getByTestId('order-order-1');
+  await expect(claim).toContainText('customer@example.test');
+  const details = await claim.getByTestId('order-details').boundingBox();
   const form = await claim.locator('form').boundingBox();
   expect(details).not.toBeNull(); expect(form).not.toBeNull();
   expect(form!.y).toBeGreaterThanOrEqual(details!.y + details!.height);
@@ -75,7 +107,7 @@ test('owner can decode an uploaded QR image and save its text', async ({ page })
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path === '/api/owner/merchant-qris') {
       if (request.method() === 'POST') {
         expect(request.postDataJSON()).toEqual({ payload: text });
@@ -101,7 +133,7 @@ test('owner pastes a QRIS and saving is single-flight', async ({ page }) => {
   await page.route('**/api/**', async route => {
     const req = route.request(); const path = new URL(req.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path === '/api/owner/merchant-qris') {
       if (req.method() === 'POST') { posts++; expect(req.postDataJSON()).toEqual({ payload: 'static text' }); await gate; saved = true; return route.fulfill({ status: 201, json: {} }); }
       const current = saved ? { version: '1', merchantName: 'Paste Store', merchantCity: 'Bandung', effectiveAt: '2025-01-01T00:00:00Z', ownerAccountId: 'owner', payload: 'static text' } : null;
@@ -124,7 +156,7 @@ test('owner sees server validation and no-QR image errors', async ({ page }) => 
   await page.route('**/api/**', route => {
     const req = route.request(); const path = new URL(req.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path === '/api/owner/merchant-qris') return req.method() === 'POST' ? route.fulfill({ status: 400, json: { error: 'Invalid QRIS: bad CRC' } }) : route.fulfill({ json: { current: null, history: [], usingDemo: true } });
     return route.fulfill({ status: 404 });
   });
@@ -145,7 +177,7 @@ test('stale configuration reads cannot overwrite a save', async ({ page }) => {
   await page.route('**/api/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path === '/api/owner/merchant-qris') {
       if (req.method() === 'POST') return route.fulfill({ status: 201, json: {} });
       if (++reads === 1) { started(); await gate; return route.fulfill({ json: { current: null, history: [], usingDemo: true } }); }
@@ -171,7 +203,7 @@ test('large images are bounded and stale image decoding is ignored', async ({ pa
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
-    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path === '/api/owner/merchant-qris') return route.fulfill({ json: { current: null, history: [], usingDemo: true } });
     return route.fulfill({ status: 404 });
   });
@@ -182,4 +214,26 @@ test('large images are bounded and stale image decoding is ignored', async ({ pa
   await input.setInputFiles({ name: 'huge.png', mimeType: 'image/png', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) });
   await expect(page.getByText('Image must be 10 MB or smaller.')).toBeVisible();
   await page.waitForTimeout(1000); await expect(page.getByText('Image must be 10 MB or smaller.')).toBeVisible();
+});
+
+test('a late WhatsApp number load does not overwrite what the owner typed', async ({ page }) => {
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  let saved: unknown;
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'owner', email: 'owner@example.test' } } });
+    if (path === '/api/owner/payments/orders') return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (path === '/api/owner/payment-contact' && request.method() === 'GET') { await gate; return route.fulfill({ json: { whatsappNumber: null } }); }
+    if (path === '/api/owner/payment-contact') { saved = request.postDataJSON(); return route.fulfill({ status: 201, json: { whatsappNumber: '6281234567890' } }); }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/payments');
+  await page.getByLabel('WhatsApp number').fill('081234567890');
+  const late = page.waitForResponse(response => response.url().endsWith('/api/owner/payment-contact') && response.request().method() === 'GET');
+  release(); await (await late).finished();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await expect(page.getByLabel('WhatsApp number')).toHaveValue('081234567890');
+  await page.getByRole('button', { name: 'Save number' }).click();
+  await expect.poll(() => saved).toEqual({ whatsappNumber: '081234567890' });
 });

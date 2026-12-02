@@ -37,13 +37,13 @@ const base = SYNTHETIC_MERCHANT_QRIS.slice(0, -8).replace('5915SYNTHETIC STORE',
 const merchant = withCrc(base);
 
 test('bootstrap upgrades v7, preserves orders, is repeatable and detects existing 008', async () => {
-  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], legacyOrder);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 8);
+  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0 });
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 9);
   await prepare(f.database);
   await f.database.query('UPDATE kips_local_rehearsal SET version=7');
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 8);
-  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], legacyOrder);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 9);
+  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0 });
 });
 
 test('owner QRIS configuration validates, audits and applies only to new orders', async () => {
@@ -94,7 +94,7 @@ test('owner QRIS configuration validates, audits and applies only to new orders'
   const data = await (await get('/api/owner/merchant-qris', owner)).json() as any;
   assert.equal(data.usingDemo, false); assert.equal(data.current.merchantName, 'TOKO MELATI'); assert.equal(data.current.merchantCity, 'BANDUNG');
   const next = await createOrder(); const decoded = fields(next.qrisPayload);
-  assert.equal(decoded.get('59'), 'TOKO MELATI'); assert.equal(decoded.get('60'), 'BANDUNG'); assert.equal(decoded.get('01'), '12'); assert.equal(decoded.get('54'), '10000'); assert.equal(decoded.get('63'), crc16(next.qrisPayload.slice(0, -4)));
+  assert.equal(decoded.get('59'), 'TOKO MELATI'); assert.equal(decoded.get('60'), 'BANDUNG'); assert.equal(decoded.get('01'), '12'); assert.equal(decoded.get('54'), String(next.amountIdr)); assert.equal(next.amountIdr, 10000 + next.uniqueCodeIdr); assert.ok(next.uniqueCodeIdr >= 1); assert.equal(decoded.get('63'), crc16(next.qrisPayload.slice(0, -4)));
   assert.equal((await (await get('/api/payments/orders/' + old.id, customer)).json() as any).qrisPayload, old.qrisPayload);
   assert.equal((await post('/api/owner/merchant-qris', { payload: merchant }, owner)).status, 201);
   assert.equal((await (await get('/api/owner/merchant-qris', owner)).json() as any).history.length, 2);

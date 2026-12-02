@@ -119,11 +119,39 @@ export function parseMerchantQris(payload: string) {
   return { normalizedPayload: normalize(payload), merchantName: tag(fields, '59')!.value, merchantCity: tag(fields, '60')?.value ?? '' };
 }
 
-export function createShopeePayManualGateway(staticPayload: string, getTemplate?: (client: PoolClient) => Promise<string | null>): PaymentGateway {
+/** Unique codes are 1..MAX_UNIQUE_CODE rupiah added on top of the chosen amount. */
+export const MAX_UNIQUE_CODE = 999;
+
+/**
+ * Pick a code so that (base + code) differs from every open manual order's
+ * payable amount. "Open" = pending and either claimed or created inside the
+ * match window. Serialized by a transaction-scoped advisory lock, so two
+ * concurrent orders can never receive the same amount.
+ */
+export async function allocateManualUniqueCode(client: PoolClient, baseAmountIdr: number, matchWindow: string, random: (max: number) => number = max => Math.floor(Math.random() * max)): Promise<number> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('manual-shopeepay:amount-allocation', 0))");
+  const taken = await client.query(
+    `SELECT DISTINCT o.amount_idr - $1::bigint AS code
+       FROM payment_order o
+       LEFT JOIN payment_manual_claim c ON c.order_id = o.id
+      WHERE o.provider = 'shopeepay-manual' AND o.status = 'pending'
+        AND o.amount_idr BETWEEN $1::bigint + 1 AND $1::bigint + $2::bigint
+        AND (c.id IS NOT NULL OR o.created_at > clock_timestamp() - $3::interval)`,
+    [baseAmountIdr, MAX_UNIQUE_CODE, matchWindow],
+  );
+  const used = new Set(taken.rows.map(row => Number(row.code)));
+  const free: number[] = [];
+  for (let code = 1; code <= MAX_UNIQUE_CODE; code += 1) if (!used.has(code)) free.push(code);
+  if (!free.length) throw new Error('No unique payment amount available');
+  return free[random(free.length)];
+}
+
+export function createShopeePayManualGateway(staticPayload: string, getTemplate?: (client: PoolClient) => Promise<string | null>, matchWindow = '3 days'): PaymentGateway {
   const fallback = validateStaticTemplate(staticPayload);
   const provider = 'shopeepay-manual';
   return {
     provider,
+    allocateUniqueCode: (baseAmountIdr: number, client: PoolClient) => allocateManualUniqueCode(client, baseAmountIdr, matchWindow),
     instructions: async (order: { id: string; amountIdr: number; expiresAt: string }, client?: PoolClient): Promise<string> => {
       void order.id;
       void order.expiresAt;

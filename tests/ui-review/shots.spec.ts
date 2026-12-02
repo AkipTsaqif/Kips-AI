@@ -9,7 +9,7 @@ const orders = [
   { id: 'ord_01JABCDEF999999', status: 'paid', amountIdr: 100000, credits: '100000', createdAt: iso(-3000), expiresAt: iso(-2900), manualReview: true },
   { id: 'ord_01JABCDEF777777', status: 'expired', amountIdr: 25000, credits: '25000', createdAt: iso(-9000), expiresAt: iso(-8900), manualReview: true },
 ];
-const pending = { id: 'ord_01JNEW', status: 'pending', amountIdr: 50000, credits: '50000', createdAt: iso(0), expiresAt: iso(15), manualReview: true, qrisPayload: '00020101021226670016COM.NOBUBANK.WWW01189360050300000898240214KIPS5204481253033605802ID5909KIPS AI6007JAKARTA6304ABCD' };
+const pending = { id: 'ord_01JNEW', reference: 'KP-01JNEW00', status: 'pending', amountIdr: 50137, uniqueCodeIdr: 137, baseAmountIdr: 50000, credits: '50000', createdAt: iso(0), expiresAt: iso(15), manualReview: true, qrisPayload: '00020101021226670016COM.NOBUBANK.WWW01189360050300000898240214KIPS5204481253033605802ID5909KIPS AI6007JAKARTA6304ABCD' };
 const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', status: i === 2 ? 'interrupted' : i === 1 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
 
 async function mock(page: any, configured = false) {
@@ -22,13 +22,14 @@ async function mock(page: any, configured = false) {
     if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
     if (/\/api\/payments\/orders?\/[^/]+$/.test(p) || /orders\/ord_/.test(p)) return r.fulfill({ json: pending });
     if (p.includes('orders') && r.request().method() === 'POST') return r.fulfill({ json: pending });
+    if (p === '/api/owner/payments/orders') return r.fulfill({ json: { items: [{ orderId: 'ord_01JABCDEF123456', reference: 'KP-01JABCDE', userId: 'usr_9f8e7d6c5b4a', email: 'customer@example.test', amountIdr: 50137, uniqueCodeIdr: 137, baseAmountIdr: 50000, credits: '50000', createdAt: iso(-10), expiresAt: iso(5), claimedAt: iso(-5), payerReference: null, reviewRequired: false }], nextCursor: null } });
+    if (p.endsWith('/payment-contact') || p === '/api/payments/contact') return r.fulfill({ json: { whatsappNumber: '6281234567890' } });
     if (p.includes('orders')) return r.fulfill({ json: { items: [pending, ...orders], nextCursor: 'x' } });
     if (p === '/api/keys') return r.fulfill({ json: [{ id: 'key_01JA1', created_at: iso(-500), revoked_at: null }, { id: 'key_01JA0', created_at: iso(-9000), revoked_at: iso(-600) }] });
     if (p.includes('calls')) return r.fulfill({ json: { items: calls, nextCursor: 'y' } });
     if (p === '/api/owner/merchant-qris') { const current = configured ? { version: '1', merchantName: 'Example Store', merchantCity: 'Bandung', ownerAccountId: 'owner-1', effectiveAt: iso(-10), payload: 'example' } : null; return r.fulfill({ json: { current, history: current ? [current] : [], usingDemo: !configured } }); }
     if (p === '/api/owner/topup-rate') { const rate = { version: '1', idrPerMillionTokens: 15000, ownerAccountId: 'owner-1', effectiveAt: iso(-10) }; return r.fulfill({ json: { current: rate, history: [rate], defaultIdrPerMillionTokens: null } }); }
     if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', ownerAccountId: 'owner-1', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', ownerAccountId: 'owner-1', effectiveAt: iso(-9000) }] });
-    if (p.includes('owner') && p.includes('claims')) return r.fulfill({ json: { items: [{ orderId: 'ord_01JABCDEF123456', userId: 'usr_9f8e7d6c5b4a', claimedAt: iso(-5), amountIdr: 50000, credits: '50000', payerReference: '1234567890SHOPEE' }], nextCursor: null } });
     return r.fulfill({ json: { items: [], nextCursor: null } });
   });
 }

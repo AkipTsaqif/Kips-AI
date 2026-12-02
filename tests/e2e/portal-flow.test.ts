@@ -84,22 +84,20 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: pending`))).toBeAttached();
     await expect(pageA.locator('svg[role="img"]')).toBeVisible();
 
-    // A reference alone is not settlement. The owner verifies it separately.
-    const reference = 'SYNTHETIC-RECEIPT-4242';
-    await pageA.getByLabel('ShopeePay receipt transaction reference').fill(reference);
-    await pageA.getByRole('button', { name: 'Submit receipt reference' }).click();
-    await expect(pageA.getByText(/^Receipt reference submitted/)).toBeVisible();
+    // "I've paid" is not settlement. The owner matches the unique amount separately.
+    const payable = (await pageA.getByTestId('payable-amount').innerText()).trim();
+    assert.match(payable, /^Rp [0-9,]+$/);
+    await pageA.getByRole('button', { name: "I've paid" }).click();
+    await expect(pageA.getByText(/^Thanks! We will add the tokens/)).toBeVisible();
     await expect(pageA.getByText(/^Available tokens: 0$/)).toBeVisible();
     await expect(pageA.locator('svg[role="img"]')).toHaveCount(0);
     ownerContext = await browser.newContext();
     const ownerPage = await ownerContext.newPage();
     await signIn(ownerPage, uiOrigin, 'owner@example.test');
     await ownerPage.goto(`${uiOrigin}/owner/payments`);
-    const claim = ownerPage.getByTestId(`claim-${orderId}`);
-    await expect(claim).toContainText(reference);
-    await claim.getByLabel(`Merchant transaction reference for ${orderId}`).fill(reference);
-    await claim.getByLabel(`Verified merchant amount for ${orderId}`).fill('10');
-    await claim.getByRole('button', { name: 'Approve verified payment' }).click();
+    const claim = ownerPage.getByTestId(`order-${orderId}`);
+    await expect(claim.getByTestId('order-amount')).toHaveText(payable);
+    await claim.getByRole('button', { name: `Approve ${payable}` }).click();
     await expect(claim).toHaveCount(0);
     await pageA.getByRole('button', { name: 'Refresh payment', exact: true }).click();
     await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: paid`))).toBeAttached();
@@ -230,7 +228,7 @@ async function setupFixture() {
   try {
     const existing = await database.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     if (existing.rowCount) throw new Error('Test database is not empty');
-    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql', '007_topup_rate.sql', '008_merchant_qris.sql']) {
+    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql', '007_topup_rate.sql', '008_merchant_qris.sql', '009_manual_unique_amount.sql']) {
       await database.query(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
     }
     return { database, messages: [] as { to: string; subject: string; url: string }[] };

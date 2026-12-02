@@ -1,5 +1,5 @@
 import { createShopeePayManualGateway, parseMerchantQris } from './payments/shopeepay.js';
-import { manualShopeePayRoutes } from './payments/manual.js';
+import { MANUAL_MATCH_WINDOW, manualShopeePayRoutes } from './payments/manual.js';
 import { defaultTopupRate, paymentRoutes } from './payments/routes.js';
 import Fastify from 'fastify';
 import type { Auth } from './auth/auth.js';
@@ -127,7 +127,7 @@ export function createApp(options: CreateAppOptions) {
     if (manualShopeePay && (gateway || !options.ownerAccountId)) throw new Error('Manual ShopeePay needs an owner and cannot use an automated gateway');
     if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
     app.register(paymentRoutes, { ...terms, database, baseURL, sessionUser,
-      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null) : gateway });
+      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null, MANUAL_MATCH_WINDOW) : gateway });
     if (manualShopeePay) app.register(manualShopeePayRoutes, { database, baseURL, sessionUser, ownerAccountId: options.ownerAccountId! });
   }
   async function requireVerifiedSession(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {

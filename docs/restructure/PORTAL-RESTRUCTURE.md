@@ -12,6 +12,30 @@ The user approved a **full restructure**, not a bug-only pass.
 The sections below this update record the original handoff and its historical state. Their
 proposals, open decisions, and verification notes do not describe the current status.
 
+### Round H (2026-12-02): manual payments without receipt references
+
+The user found that typing a receipt reference was painful for customers, and that the owner
+could not match the reference anyway. The user wants manual QRIS + WhatsApp confirmation now and
+a payment gateway next. The user chose: a unique-amount code, a WhatsApp button, and one-click
+approval with an optional merchant transaction ID.
+
+- Migration `009_manual_unique_amount`: `payment_order.unique_code_idr`; `amount_idr` is the
+  payable amount (base + code). Receipt-reference columns become nullable. The merchant ref is
+  optional on approval and stays unique when given. New append-only `payment_contact` table.
+  Local bootstrap upgrades v8 to v9.
+- The server allocates a code of Rp 1–999 under an advisory lock. The code is unique among
+  open manual orders: claimed, or created in the last 3 days. The QR carries the payable amount.
+- API: `POST /api/payments/orders/:id/claim` (no body), `GET /api/payments/contact`,
+  `GET`/`POST /api/owner/payment-contact`, `GET /api/owner/payments/orders`, and
+  `POST /api/owner/payments/orders/:id/approve` with `{amountIdr, transactionRef?}`. The old
+  `/api/owner/payments/claims*` routes are removed.
+- UI: Top up shows **Pay exactly Rp X**, the order code `KP-XXXXXXXX`, **I've paid** and
+  **Confirm via WhatsApp**. Owner payments shows **Open top-ups** with **Approve Rp X** buttons
+  and a **Payment confirmations** card for the WhatsApp number.
+- Docs: `docs/manual-shopeepay.md` and `docs/test-locally.md` are rewritten. The selector table
+  below is outdated for the payment screens; the current specs are
+  `tests/portal/manual-shopeepay.spec.ts` and `tests/portal/owner-payments.spec.ts`.
+
 ### Round G (2026-12-02)
 
 The user reported that the Model dropdown still did not open in real Firefox and that bank

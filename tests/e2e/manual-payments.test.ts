@@ -4,7 +4,7 @@ import { setup } from '../helpers/setup.js';
 import { SYNTHETIC_MERCHANT_QRIS } from '../helpers/synthetic-qris.js';
 import { createApp } from '../../apps/api/src/app.js';
 
-test('ShopeePay manual orders: real sessions, no callback credit, only the reconciled account is funded', async () => {
+test('ShopeePay manual orders: unique amounts, no receipt reference, only the approved account is funded', async () => {
   const f = await setup();
   const origin = 'http://127.0.0.1:3000';
   async function user(email: string) {
@@ -33,20 +33,24 @@ test('ShopeePay manual orders: real sessions, no callback credit, only the recon
       return response.json();
     }
     const x = await order(ac), y = await order(bc);
-    assert.equal(x.manualReview, true); assert.ok(x.qrisPayload); assert.equal(x.qrisPayload, y.qrisPayload); assert.notEqual(x.id,y.id);
-    const claim = `/api/payments/orders/${x.id}/claim`, queue = '/api/owner/payments/claims';
-    const reference = 'SYNTHETIC-RECEIPT-12345';
-    const approve = { transactionRef: reference, amountIdr: 10000 };
-    assert.equal((await post('/api/payments/confirmations', { orderId: x.id, ...approve }, ac)).ok, false);
-    assert.equal((await post(claim, { payerReference: reference }, bc)).ok, false);
-    assert.ok((await post(claim, { payerReference: reference }, ac)).ok);
+    assert.equal(x.manualReview, true); assert.ok(x.qrisPayload); assert.notEqual(x.id, y.id);
+    // Same chosen amount, different unique payable amounts and QR codes.
+    assert.notEqual(x.amountIdr, y.amountIdr); assert.notEqual(x.qrisPayload, y.qrisPayload);
+    for (const o of [x, y]) { assert.equal(o.baseAmountIdr, 10000); assert.ok(o.uniqueCodeIdr >= 1 && o.uniqueCodeIdr <= 999); assert.equal(o.amountIdr, 10000 + o.uniqueCodeIdr); assert.match(o.qrisPayload, new RegExp(`54${String(o.amountIdr).length.toString().padStart(2, '0')}${o.amountIdr}`)); }
+    const claim = `/api/payments/orders/${x.id}/claim`, queue = '/api/owner/payments/orders';
+    assert.equal((await post('/api/payments/confirmations', { orderId: x.id, amountIdr: x.amountIdr }, ac)).ok, false);
+    assert.equal((await post(claim, {}, bc)).ok, false);
+    assert.ok((await post(claim, {}, ac)).ok);
     const detail = await (await get(`/api/payments/orders/${x.id}`, ac)).json();
     assert.equal(detail.status, 'claimed'); assert.equal(detail.qrisPayload, null);
     assert.equal((await get(queue, ac)).status, 403);
     const path = `${queue}/${x.id}/approve`;
+    const approve = { amountIdr: x.amountIdr, transactionRef: 'SYNTHETIC-MERCHANT-1' };
     assert.equal((await post(path, approve, ac)).status, 403);
     assert.equal((await (await get('/api/balance', ac)).json()).availableCredits, '0');
-    assert.equal((await (await get(queue, oc)).json()).items[0].orderId, x.id);
+    const listed = (await (await get(queue, oc)).json()).items as { orderId: string; claimedAt: string | null }[];
+    assert.ok(listed.find(item => item.orderId === x.id)?.claimedAt);
+    assert.equal(listed.find(item => item.orderId === y.id)?.claimedAt, null);
     const approved = await Promise.all([post(path, approve, oc), post(path, approve, oc)]);
     assert.ok(approved.every(r => r.ok));
     assert.equal((await (await get('/api/balance', ac)).json()).availableCredits, '10');

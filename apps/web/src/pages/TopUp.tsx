@@ -4,10 +4,16 @@ import { QRCodeSVG } from 'qrcode.react';
 import { api, type Order, type Page } from '../api.js';
 import { formatCredits, formatDate, formatDateTitle, formatIdr, truncateMiddle } from '../format.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
-import { Button, Card, Countdown, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge, type DataTableColumn } from '../ui/index.js';
+import { Button, Card, CopyButton, Countdown, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge, type DataTableColumn } from '../ui/index.js';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Request failed.';
 type Quote = Awaited<ReturnType<typeof api.quote>>;
+
+/** Pre-filled WhatsApp message so the owner can match the payment by amount and code. */
+export function whatsappLink(number: string, order: Order) {
+  const text = `Hi, I've paid ${formatIdr(order.amountIdr)} via QRIS for Kips AI top-up ${order.reference ?? order.id} (${formatCredits(order.credits)} tokens). Please confirm.`;
+  return `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
+}
 
 export function TopUp({ boundary, checking, error: sessionError }: VerifiedPortal) {
   const [balance, setBalance] = useState<string>();
@@ -18,7 +24,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
   const [order, setOrder] = useState<Order>();
   const [orders, setOrders] = useState<Page<Order>>();
   const [error, setError] = useState('');
-  const [reference, setReference] = useState('');
+  const [contact, setContact] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -35,6 +41,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
     const b = ++balanceSeq.current, h = ++historySeq.current;
     const results = await Promise.allSettled([api.balance(), api.options(), api.orders()] as const);
     if (!active()) return;
+    void api.paymentContact().then(result => { if (active()) setContact(result.whatsappNumber); }, () => {});
     if (results[0].status === 'fulfilled' && b === balanceSeq.current) setBalance(results[0].value.availableCredits);
     if (results[1].status === 'fulfilled') setOptions(results[1].value);
     if (results[2].status === 'fulfilled' && h === historySeq.current) setOrders(results[2].value);
@@ -49,7 +56,6 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => { setReference(''); }, [order?.id]);
 
   async function fetchQuote(value: number, sequence: number) {
     try {
@@ -103,14 +109,12 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
       if (active() && sequence === orderSeq.current) { setOrder(result); setNow(Date.now()); await load(); }
     } catch (err) { if (active() && sequence === orderSeq.current) setError(message(err)); }
   }
-  async function claim(event: React.FormEvent) {
-    event.preventDefault();
+  async function claim() {
     if (!order || order.status !== 'pending' || claimBusy.current || !active()) return;
-    if (!reference.trim()) { setError('Enter the ShopeePay receipt transaction reference.'); return; }
     claimBusy.current = true; setClaiming(true); setError('');
     const sequence = ++orderSeq.current;
     try {
-      await api.claimOrder(order.id, reference.trim());
+      await api.claimOrder(order.id);
       if (!active() || sequence !== orderSeq.current) return;
       const result = await api.order(order.id);
       if (active() && sequence === orderSeq.current) { setOrder(result); await load(); }
@@ -152,15 +156,20 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
         <h2 className="text-xl font-bold">Payment</h2>
         <div className="grid gap-6 md:grid-cols-2"><div className="space-y-4"><StatusBadge status={order.status} />
         <p className="sr-only">Payment {order.id}: {order.status}</p>
-        <p>{formatIdr(order.amountIdr)} · {formatCredits(order.credits)} tokens</p>
+        {order.manualReview && order.status !== 'paid' && order.reference && <p className="flex flex-wrap items-center gap-2 text-sm">Order code <code className="font-bold">{order.reference}</code><CopyButton value={order.reference} label="Copy order code" iconOnly /></p>}
+        {order.manualReview && (order.uniqueCodeIdr ?? 0) > 0 && order.status !== 'paid'
+          ? <div className="space-y-1"><p className="text-sm text-muted-foreground">Pay exactly</p><p className="flex flex-wrap items-center gap-2 text-3xl font-bold" data-testid="payable-amount">{formatIdr(order.amountIdr)}<CopyButton value={String(order.amountIdr)} label="Copy amount" iconOnly /></p><p className="text-sm text-muted-foreground">{formatIdr(order.baseAmountIdr ?? order.amountIdr)} + {formatIdr(order.uniqueCodeIdr!)} unique code so we can find your payment · {formatCredits(order.credits)} tokens</p></div>
+          : <p>{formatIdr(order.amountIdr)} · {formatCredits(order.credits)} tokens</p>}
         {showQr && <div className="w-fit max-w-full rounded-md bg-white p-2"><QRCodeSVG className="h-auto max-w-full" value={order.qrisPayload!} marginSize={4} size={256} title="Scan to pay with QRIS" /></div>}
         {order.status === 'pending' && <p>Expires in <Countdown until={order.expiresAt} /></p>}
         </div><div className="space-y-4">
         {order.manualReview && <div className="space-y-3"><h3 className="font-bold">Pay with ShopeePay</h3>
-          {order.status === 'pending' && Date.parse(order.expiresAt) > now && <><ol className="list-decimal space-y-1 pl-5"><li>Scan the QR in ShopeePay.</li><li>Pay exactly {formatIdr(order.amountIdr)}.</li><li>Enter the transaction reference from your ShopeePay receipt.</li></ol>
-            <form className="space-y-3" onSubmit={claim}><Field label="ShopeePay receipt transaction reference" value={reference} onChange={event => setReference(event.target.value)} autoComplete="off" /><Button disabled={claiming || !reference.trim()}>Submit receipt reference</Button></form></>}
-          {order.status === 'pending' && !showQr && Date.parse(order.expiresAt) <= now && <p role="status">This payment may have expired. Refresh before submitting a receipt reference.</p>}
-          {order.status === 'claimed' && <Notice variant="success">Receipt reference submitted. We will add the tokens after we confirm the payment. This order remains pending until then.</Notice>}
+          {order.status === 'pending' && Date.parse(order.expiresAt) > now && <><ol className="list-decimal space-y-1 pl-5"><li>Scan the QR with ShopeePay or any QRIS app.</li><li>Pay exactly {formatIdr(order.amountIdr)}. The amount is already filled in.</li><li>Tap <strong>I've paid</strong>{contact ? ' and send us the WhatsApp message' : ''}.</li></ol>
+            <Button disabled={claiming} onClick={() => void claim()}>{claiming ? 'Sending…' : "I've paid"}</Button></>}
+          {order.status === 'pending' && !showQr && Date.parse(order.expiresAt) <= now && <p role="status">This payment expired. If you already paid, tap I've paid{contact ? ' and message us' : ''} and we will check it.</p>}
+          {order.status === 'pending' && !showQr && Date.parse(order.expiresAt) <= now && <Button variant="outline" disabled={claiming} onClick={() => void claim()}>I've paid</Button>}
+          {order.status === 'claimed' && <Notice variant="success">Thanks! We will add the tokens after we see your payment in our records. This order stays pending until then.</Notice>}
+          {(order.status === 'claimed' || (order.status === 'pending' && Date.parse(order.expiresAt) > now)) && contact && <Button asChild variant={order.status === 'claimed' ? 'primary' : 'outline'}><a href={whatsappLink(contact, order)} target="_blank" rel="noopener noreferrer">Confirm via WhatsApp</a></Button>}
           {order.status === 'paid' && <p role="status">Payment approved. Your tokens are available.</p>}
           {order.status === 'expired' && <p role="status">This payment expired. Create a new payment to try again.</p>}
         </div>}

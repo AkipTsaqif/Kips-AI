@@ -9,6 +9,10 @@ export type PaymentGateway = {
   verify(request: FastifyRequest): Promise<{ provider: string; orderId: string; amountIdr: string; currency: string } | null>;
   // A future provider integration must supply real payment instructions here.
   instructions(order: { id: string; amountIdr: number; expiresAt: string }, client?: PoolClient): Promise<string | null>;
+  // Optional: add a small per-order code to the payable amount so the owner can
+  // match an incoming transfer by its exact amount. Runs inside the order
+  // transaction and returns the code in whole IDR (0 = none).
+  allocateUniqueCode?(baseAmountIdr: number, client: PoolClient): Promise<number>;
 };
 export type PaymentOptions = {
   database: Pool;
@@ -22,6 +26,11 @@ export type PaymentOptions = {
   quoteTtlMs?: number;
   now?: () => Date;
 };
+
+/** Short human-facing order code, e.g. KP-1A2B3C4D (first 8 hex digits of the order id). */
+export function orderReference(orderId: string): string {
+  return `KP-${orderId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+}
 
 // A default is displayable only when its fixed-point units yield an exact,
 // safely representable integer rupiah price per million whole tokens.
@@ -41,9 +50,10 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
   const user = (request: FastifyRequest) => options.sessionUser(request);
   const origin = (request: FastifyRequest) => request.headers.origin === options.baseURL;
   const readOrder = `SELECT payment_order.*, EXISTS (SELECT 1 FROM payment_manual_claim c WHERE c.order_id=payment_order.id) AS claimed FROM payment_order`;
-  const present = (row: { id: string; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null }) => {
+  const present = (row: { id: string; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null; unique_code_idr?: number | null }) => {
     const status = row.status !== 'pending' ? row.status : row.claimed ? 'claimed' : row.expires_at <= now() ? 'expired' : 'pending';
-    return { id: row.id, amountIdr: Number(row.amount_idr), credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
+    const uniqueCodeIdr = row.unique_code_idr ?? 0;
+    return { id: row.id, reference: orderReference(row.id), amountIdr: Number(row.amount_idr), uniqueCodeIdr, baseAmountIdr: Number(row.amount_idr) - uniqueCodeIdr, credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
   };
   const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
   app.get('/api/payments/options', async () => {
@@ -81,12 +91,21 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       if (existing.rowCount) { await client.query('COMMIT'); return present(existing.rows[0]); }
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       const id = randomUUID();
+      let uniqueCode = 0;
+      if (gateway.allocateUniqueCode) {
+        try { uniqueCode = await gateway.allocateUniqueCode(Number(q.amount_idr), client); }
+        catch { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_busy' }); }
+        if (!Number.isSafeInteger(uniqueCode) || uniqueCode < 0 || uniqueCode > 999) throw new Error('Invalid unique payment code');
+      }
+      const payable = Number(q.amount_idr) + uniqueCode;
       let payload: string | null;
-      try { payload = await gateway.instructions({ id, amountIdr: Number(q.amount_idr), expiresAt: q.expires_at.toISOString() }, client); }
+      try { payload = await gateway.instructions({ id, amountIdr: payable, expiresAt: q.expires_at.toISOString() }, client); }
       catch { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       if (typeof payload !== 'string' || !payload.trim()) { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }
-      const result = await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8) RETURNING *", [id, account, gateway.provider, q.amount_idr, q.credits, q.id, q.expires_at, payload]);
+      const result = uniqueCode
+        ? await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload,unique_code_idr) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9) RETURNING *", [id, account, gateway.provider, payable, q.credits, q.id, q.expires_at, payload, uniqueCode])
+        : await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8) RETURNING *", [id, account, gateway.provider, q.amount_idr, q.credits, q.id, q.expires_at, payload]);
       await client.query('COMMIT'); return reply.code(201).send(present(result.rows[0]));
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
   });
