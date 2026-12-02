@@ -1,134 +1,93 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, type Price } from '../api.js';
+import { formatDate, formatDateTitle } from '../format.js';
+import { useAccount } from '../hooks/useAccount.js';
+import type { VerifiedPortal } from '../usePortalSession.js';
+import { Button, Card, DataTable, Field, Notice, PageHeader, type DataTableColumn } from '../ui/index.js';
 
-type Price = { version: string; model: string; multiplier: string; effectiveAt: string };
-type AccessState = 'checking' | 'required' | 'verified';
+const columns: DataTableColumn<Price>[] = [
+  { key: 'version', header: 'Version', mobileHeader: true, cell: price => price.version },
+  { key: 'model', header: 'Model', cell: price => price.model },
+  { key: 'multiplier', header: 'Multiplier', align: 'right', cell: price => price.multiplier },
+  { key: 'effective', header: 'Effective at', cell: price => <time title={formatDateTitle(price.effectiveAt)}>{formatDate(price.effectiveAt)}</time> },
+  { key: 'owner', header: 'Owner', cell: price => <code className="block truncate" title={price.ownerAccountId}>{price.ownerAccountId || 'Unavailable'}</code> },
+];
 
-const MODEL = 'fixture-enabled';
-
-function formatDate(value: string) {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
-}
-
-export function OwnerPricing() {
+export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
+  const { models, loading: modelsLoading } = useAccount(boundary);
+  const [model, setModel] = useState('');
   const [prices, setPrices] = useState<Price[]>([]);
   const [multiplier, setMultiplier] = useState('');
   const [message, setMessage] = useState('');
-  const [access, setAccess] = useState<AccessState>('checking');
   const [loading, setLoading] = useState(true);
   const [savePending, setSavePending] = useState(false);
+  const busy = useRef(false);
   const sequence = useRef(0);
+  const active = useRef(true);
+
+  useEffect(() => { if (!models.includes(model)) setModel(models[0] ?? ''); }, [models, model]);
 
   async function load() {
     const current = ++sequence.current;
     setLoading(true);
     try {
-      const response = await fetch('/api/owner/prices', { credentials: 'same-origin', cache: 'no-store' });
-      if (!response.ok) {
-        if (current === sequence.current) {
-          setPrices([]);
-          setAccess('required');
-          setMessage('A verified owner session is required.');
-        }
-        return;
-      }
-      const result = await response.json() as Price[];
-      if (current === sequence.current) {
+      const result = await api.prices();
+      if (boundary.isCurrent() && current === sequence.current) {
         setPrices(result);
-        setAccess('verified');
         setMessage('');
       }
     } catch {
-      if (current === sequence.current) {
+      if (boundary.isCurrent() && current === sequence.current) {
         setPrices([]);
-        setAccess('required');
         setMessage('A verified owner session is required.');
       }
     } finally {
-      if (current === sequence.current) setLoading(false);
+      if (boundary.isCurrent() && current === sequence.current) setLoading(false);
     }
   }
 
-  useEffect(() => {
-    void load();
-    return () => { sequence.current++; };
-  }, []);
+  useEffect(() => { active.current = true; void load(); return () => { active.current = false; sequence.current++; }; }, []);
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (savePending) return;
+    if (busy.current || !boundary.isCurrent() || !model) return;
+    busy.current = true;
     setSavePending(true);
     setMessage('');
     try {
-      const response = await fetch('/api/owner/prices', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: MODEL, multiplier }),
-      });
-      if (!response.ok) {
-        setMessage('Could not save price. Check the multiplier and owner session.');
-        return;
-      }
+      await api.setPrice(model, multiplier);
+      if (!boundary.isCurrent() || !active.current) return;
       await load();
-      setMessage('Price saved.');
+      if (boundary.isCurrent() && active.current) setMessage('Price saved.');
     } catch {
-      setMessage('Could not save price. Check the multiplier and owner session.');
+      if (boundary.isCurrent() && active.current) setMessage('Could not save price. Check the multiplier and owner session.');
     } finally {
-      setSavePending(false);
+      busy.current = false;
+      if (boundary.isCurrent() && active.current) setSavePending(false);
     }
   }
 
-  const accessLabel = access === 'checking' ? 'Checking owner access' : access === 'verified' ? 'Owner access verified' : 'Owner access required';
-
-  return <main className="legacy-content shell mx-auto w-full max-w-6xl space-y-5 p-4 text-neutral-950 dark:text-neutral-50 sm:p-6 lg:p-8">
-    <div className="workspace-header flex flex-col gap-3 border-b border-neutral-200 pb-4 dark:border-neutral-800 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <p className="eyebrow mb-1 text-xs font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">Owner workspace / pricing</p>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Owner pricing</h1>
-        <p className="mt-1 max-w-2xl text-sm text-neutral-600 dark:text-neutral-400">Set the multiplier used when enabled models reserve and settle customer credits.</p>
-      </div>
-      <span className="w-fit rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-1 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">{accessLabel}</span>
+  const sorted = [...prices].sort((a, b) => Date.parse(b.effectiveAt) - Date.parse(a.effectiveAt));
+  const current = sorted.find(price => price.model === model);
+  return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
+    <div className="min-w-0 space-y-6">
+      <PageHeader title="Owner pricing" description="Set the multiplier used when enabled models reserve and settle customer credits." />
+      {error && <Notice variant="error">{error}</Notice>}
+      <p role="status" aria-live="polite" className={message ? '' : 'sr-only'}>{message}</p>
+      {!modelsLoading && models.length === 0 && <Notice role="note">No models are available.</Notice>}
+      <Card className="space-y-4 p-5">
+        <h2 className="text-xl font-bold">Set multiplier</h2>
+        <form onSubmit={save} className="max-w-md space-y-4" aria-busy={savePending}>
+          <label className="block space-y-1 text-sm font-medium">Model<select className="block w-full rounded-md border border-border bg-background px-3 py-2" value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
+          <Field label="Multiplier" value={multiplier} onChange={event => setMultiplier(event.target.value)} required inputMode="decimal" placeholder="e.g. 1.000000" />
+          <Button type="submit" disabled={savePending || models.length === 0}>{savePending ? 'Saving…' : 'Save'}</Button>
+        </form>
+      </Card>
+      <Card className="space-y-2 p-5"><h2 className="text-xl font-bold">Current price</h2>{current ? <p>{current.multiplier} · Effective <time title={formatDateTitle(current.effectiveAt)}>{formatDate(current.effectiveAt)}</time></p> : <p>No current price available.</p>}</Card>
+      <section className="space-y-4" aria-busy={loading}>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-bold">Price versions</h2><Button variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh versions'}</Button></div>
+        {prices.length > 0 ? <DataTable columns={columns} rows={sorted} getRowKey={price => price.version} rowProps={price => ({ 'data-testid': `price-${price.version}` })} /> : <p>{loading ? 'Loading price versions…' : 'No price versions are available for this owner session.'}</p>}
+      </section>
     </div>
-
-    <p role="status" aria-live="polite">{message}</p>
-
-    <section className="workspace-card rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-none sm:p-5">
-      <div className="mb-4">
-        <p className="eyebrow mb-1 text-xs font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">Publish configuration</p>
-        <h2 className="text-lg font-bold">Set multiplier</h2>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">Fixture model multiplier in credits per token, up to six decimal places.</p>
-      </div>
-      <form onSubmit={save} className="grid gap-3 sm:grid-cols-[minmax(0,20rem)_auto] sm:items-end" aria-busy={savePending}>
-        <label className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Multiplier<input aria-label="Multiplier" className="mt-1 border-neutral-300 bg-white text-neutral-950 placeholder:text-neutral-400 focus-visible:ring-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500 dark:focus-visible:ring-neutral-200" value={multiplier} onChange={event => setMultiplier(event.target.value)} required inputMode="decimal" placeholder="e.g. 1.000000" /></label>
-        <button type="submit" disabled={savePending}>{savePending ? 'Saving…' : 'Save'}</button>
-      </form>
-    </section>
-
-    <section className="workspace-card rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-none sm:p-5" aria-busy={loading}>
-      <div className="workspace-header mb-4 flex flex-col gap-3 border-b border-neutral-200 pb-4 dark:border-neutral-800 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="eyebrow mb-1 text-xs font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">Configuration history</p>
-          <h2 className="text-lg font-bold">Price versions</h2>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">New prices are append-only. The newest version is used for subsequent requests.</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="text-xs text-neutral-500 dark:text-neutral-400">{prices.length} version{prices.length === 1 ? '' : 's'}</span>
-          <button type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh versions'}</button>
-        </div>
-      </div>
-      {loading && prices.length === 0 && <p className="text-sm text-neutral-500 dark:text-neutral-400">Loading price versions…</p>}
-      {!loading && prices.length === 0 && <p className="text-sm text-neutral-500 dark:text-neutral-400">No price versions are available for this owner session.</p>}
-      {prices.length > 0 && <ul className="stack" aria-label="Price versions">{prices.map((price, index) => <li className="record rounded-md border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950" key={price.version}>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <p className="eyebrow mb-1 text-[11px] font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">{index === 0 ? 'Current version' : 'Published version'}</p>
-            <h3 className="break-words text-sm font-bold text-neutral-950 dark:text-neutral-50">{price.model}: {price.multiplier} —</h3>
-            <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Effective {formatDate(price.effectiveAt)}</p>
-          </div>
-          <span className="shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-400">Version {price.version}</span>
-        </div>
-      </li>)}</ul>}
-    </section>
   </main>;
 }

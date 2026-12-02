@@ -16,6 +16,7 @@ async function mock(page: any) {
   await page.route('**/api/**', (r: any) => {
     const url = new URL(r.request().url()); const p = url.pathname;
     if (p === '/api/auth/get-session') return r.fulfill({ json: session });
+    if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: ['fixture-enabled'] } });
     if (p === '/api/balance') return r.fulfill({ json: { availableCredits: '123456' } });
     if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000] } });
     if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
@@ -24,7 +25,7 @@ async function mock(page: any) {
     if (p.includes('orders')) return r.fulfill({ json: { items: [pending, ...orders], nextCursor: 'x' } });
     if (p === '/api/keys') return r.fulfill({ json: [{ id: 'key_01JA1', created_at: iso(-500), revoked_at: null }, { id: 'key_01JA0', created_at: iso(-9000), revoked_at: iso(-600) }] });
     if (p.includes('calls')) return r.fulfill({ json: { items: calls, nextCursor: 'y' } });
-    if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', effectiveAt: iso(-9000) }] });
+    if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', ownerAccountId: 'owner-1', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', ownerAccountId: 'owner-1', effectiveAt: iso(-9000) }] });
     if (p.includes('owner') && p.includes('claims')) return r.fulfill({ json: { items: [{ orderId: 'ord_01JABCDEF123456', userId: 'usr_9f8e7d6c5b4a', claimedAt: iso(-5), amountIdr: 50000, credits: '50000', payerReference: '1234567890SHOPEE' }], nextCursor: null } });
     return r.fulfill({ json: { items: [], nextCursor: null } });
   });

@@ -16,7 +16,7 @@ test('owner price survives reload and customer cannot edit', async ({ browser })
     await ownerPage.getByRole('button', { name: 'Save' }).click();
     await expect(ownerPage.getByRole('status')).toHaveText('Price saved.');
     await ownerPage.reload();
-    await expect(ownerPage.getByRole('listitem').filter({ hasText: 'fixture-enabled: 7.125 —' })).toBeVisible();
+    await expect(ownerPage.getByRole('row').filter({ hasText: 'fixture-enabled' }).filter({ hasText: '7.125' })).toBeVisible();
 
     const customerPage = await customer.newPage();
     await customerPage.goto('/owner/pricing');
@@ -28,8 +28,8 @@ test('owner price survives reload and customer cannot edit', async ({ browser })
     await customerPage.getByRole('button', { name: 'Save' }).click();
     await expect(customerPage.getByRole('status')).toHaveText('Could not save price. Check the multiplier and owner session.');
     await ownerPage.reload();
-    await expect(ownerPage.getByRole('listitem').filter({ hasText: 'fixture-enabled: 7.125 —' })).toBeVisible();
-    await expect(ownerPage.getByRole('listitem').filter({ hasText: 'fixture-enabled: 9.25 —' })).toHaveCount(0);
+    await expect(ownerPage.getByRole('row').filter({ hasText: 'fixture-enabled' }).filter({ hasText: '7.125' })).toBeVisible();
+    await expect(ownerPage.getByRole('row').filter({ hasText: 'fixture-enabled' }).filter({ hasText: '9.25' })).toHaveCount(0);
   } finally {
     await owner.close();
     await customer.close();

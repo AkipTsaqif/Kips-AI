@@ -53,11 +53,11 @@ test('mobile claim details and warning stack without overflow', async ({ page })
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/payments');
-  const summary = page.getByTestId('claim-order-1').locator('.claim-summary');
-  await expect(summary).toContainText('payer-receipt-1');
-  const details = await summary.locator(':scope > :first-child').boundingBox();
-  const warning = await summary.locator(':scope > :nth-child(2)').boundingBox();
-  expect(details).not.toBeNull(); expect(warning).not.toBeNull();
-  expect(warning!.y).toBeGreaterThanOrEqual(details!.y + details!.height);
+  const claim = page.getByTestId('claim-order-1');
+  await expect(claim).toContainText('payer-receipt-1');
+  const details = await claim.getByTestId('claim-details').boundingBox();
+  const form = await claim.locator('form').boundingBox();
+  expect(details).not.toBeNull(); expect(form).not.toBeNull();
+  expect(form!.y).toBeGreaterThanOrEqual(details!.y + details!.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
