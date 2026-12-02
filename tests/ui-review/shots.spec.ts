@@ -10,7 +10,7 @@ const orders = [
   { id: 'ord_01JABCDEF777777', status: 'expired', amountIdr: 25000, credits: '25000', createdAt: iso(-9000), expiresAt: iso(-8900), manualReview: true },
 ];
 const pending = { id: 'ord_01JNEW', status: 'pending', amountIdr: 50000, credits: '50000', createdAt: iso(0), expiresAt: iso(15), manualReview: true, qrisPayload: '00020101021226670016COM.NOBUBANK.WWW01189360050300000898240214KIPS5204481253033605802ID5909KIPS AI6007JAKARTA6304ABCD' };
-const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', status: i === 2 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
+const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', status: i === 2 ? 'interrupted' : i === 1 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
 
 async function mock(page: any) {
   await page.route('**/api/**', (r: any) => {
@@ -45,6 +45,9 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.goto('/keys');
     await page.getByText('key_01JA1', { exact: true }).filter({ visible: true }).waitFor();
     await page.screenshot({ path: `${out}/${name}-keys.png`, fullPage: true });
+    await page.goto('/usage');
+    await page.getByTestId('call-req_0abcdef0123456789').filter({ visible: true }).waitFor();
+    await page.screenshot({ path: `${out}/${name}-usage.png`, fullPage: true });
     await page.goto('/owner/payments'); await page.waitForTimeout(600);
     await page.screenshot({ path: `${out}/${name}-owner-payments.png`, fullPage: true });
     await page.goto('/owner/pricing'); await page.waitForTimeout(600);

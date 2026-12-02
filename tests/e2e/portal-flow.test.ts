@@ -128,7 +128,8 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await navigate(pageA, 'Overview');
     await pageA.reload();
     await expect(pageA.getByText(/^Available credits: 5$/)).toBeVisible();
-    await expect(pageA.locator('li.record')).toHaveCount(1);
+    await navigate(pageA, 'Usage');
+    await expect(pageA.getByTestId(/^call-/).filter({ visible: true })).toHaveCount(1);
 
     const interrupted = await pageA.evaluate(async (key) => {
       const controller = new AbortController();
@@ -154,31 +155,35 @@ test('real backend customer portal flow stays private across accounts', { timeou
       return body.items?.[0]?.status ?? null;
     }), { timeout: 10_000 }).toBe('interrupted');
 
-    await pageA.reload();
+    await navigate(pageA, 'Overview');
     await expect(pageA.getByText(/^Available credits: 5$/)).toBeVisible();
-    const recordsA = pageA.locator('li.record');
+    await navigate(pageA, 'Usage');
+    await pageA.reload();
+    const recordsA = pageA.getByTestId(/^call-/).filter({ visible: true });
     await expect(recordsA).toHaveCount(2);
     const interruptedRecord = recordsA.filter({ hasText: 'interrupted' }).first();
     const completedRecord = recordsA.filter({ hasText: 'completed' }).first();
-    await expect(interruptedRecord.locator('dd').nth(4)).toHaveText('0');
-    await expect(interruptedRecord.locator('dd').nth(5)).toHaveText('Unavailable');
-    await expect(completedRecord.locator('dd').nth(4)).toHaveText('5');
+    await expect(interruptedRecord.locator('[data-cell=debit]')).toHaveText('0');
+    await expect(interruptedRecord.locator('[data-cell=ledger]')).toHaveText('Unavailable');
+    await expect(completedRecord.locator('[data-cell=debit]')).toHaveText('5');
 
-    const completedRequestId = await completedRecord.locator('dd').nth(0).textContent();
+    const completedRequestId = await completedRecord.locator('[data-cell=request] code').textContent();
     assert.ok(completedRequestId);
     const ledger = await fixture.database.query('SELECT id,kind,amount FROM billing_ledger WHERE user_id=$1 ORDER BY amount DESC', [aUserId]);
     assert.deepEqual(ledger.rows.map(row => [row.kind, row.amount]), [['funding', '10000000'], ['charge', '-5000000']]);
-    assert.equal(await completedRecord.locator('dd').nth(5).textContent(), ledger.rows[1].id);
+    assert.equal(await completedRecord.locator('[data-cell=ledger]').textContent(), ledger.rows[1].id);
 
     // Reload B after A's records exist so a broken global list cannot pass from an early empty load.
     await pageB.reload();
     await expect(pageB.getByText(/^Available credits: 0$/)).toBeVisible();
     // B is isolated both in a separate browser context and when A's page switches accounts.
     const paymentsSectionB = section(pageB, 'Balance and top-up');
-    const historySectionB = section(pageB, 'Call history');
     await expect(paymentsSectionB.locator('li')).toHaveCount(0);
-    await expect(historySectionB.locator('li.record')).toHaveCount(0);
     await expect(pageB.getByText(orderId, { exact: false })).toHaveCount(0);
+    await navigate(pageB, 'Usage');
+    const historySectionB = section(pageB, 'Call history');
+    await expect(pageB.getByText('No calls yet')).toBeVisible();
+    await expect(historySectionB.getByTestId(/^call-/)).toHaveCount(0);
     await expect(pageB.getByText(completedRequestId, { exact: true })).toHaveCount(0);
     await navigate(pageB, 'API keys');
     await expect(pageB.getByText('No API keys')).toBeVisible();
@@ -194,8 +199,10 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await expect(pageA.getByText(/^Available credits: 0$/)).toBeVisible();
     await expect(section(pageA, 'Balance and top-up').locator('li')).toHaveCount(0);
-    await expect(section(pageA, 'Call history').locator('li.record')).toHaveCount(0);
     await expect(pageA.getByText(orderId, { exact: false })).toHaveCount(0);
+    await navigate(pageA, 'Usage');
+    await expect(pageA.getByText('No calls yet')).toBeVisible();
+    await expect(section(pageA, 'Call history').getByTestId(/^call-/)).toHaveCount(0);
     await expect(pageA.getByText(completedRequestId, { exact: true })).toHaveCount(0);
     await navigate(pageA, 'API keys');
     await expect(pageA.getByText('No API keys')).toBeVisible();
@@ -233,7 +240,7 @@ async function navigate(page: Page, linkName: string) {
   const menu = page.getByRole('button', { name: 'Open navigation' });
   if (await menu.isVisible()) await menu.click();
   await page.getByRole('link', { name: linkName, exact: true }).click();
-  await expect(page.getByRole('heading', { name: linkName === 'Overview' ? 'Your workspace' : linkName, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: linkName === 'Overview' ? 'Your workspace' : linkName === 'Usage' ? 'Call history' : linkName, exact: true })).toBeVisible();
 }
 
 function section(page: Page, heading: string) {

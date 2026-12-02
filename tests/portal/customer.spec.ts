@@ -20,8 +20,11 @@ test('mobile portal shows unknown usage and only shows a valid pending QR', asyn
   });
   await page.goto('/');
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
-  await expect(page.getByText('Unavailable', { exact: true }).first()).toBeVisible();
-  await expect(page.locator('dd').nth(2)).toHaveText('0');
+  await page.goto('/usage');
+  const usage = page.getByTestId('call-r').filter({ visible: true });
+  await expect(usage.locator('[data-cell=input]')).toHaveText('Unavailable');
+  await expect(usage.locator('[data-cell=output]')).toHaveText('0');
+  await page.goto('/');
   await page.getByRole('button', { name: '10,000 IDR' }).click();
   await page.getByRole('button', { name: 'Get quote' }).click();
   await page.getByRole('button', { name: 'Create payment' }).click();
@@ -124,13 +127,14 @@ test('opaque pagination and interrupted usage stay within the active account', a
     }
     return route.fulfill({ status: 404 });
   });
-  await page.goto('/'); const record = page.locator('li.record').first();
-  await expect(record).toContainText('interrupted'); await expect(record.locator('dd').nth(1)).toHaveText('Unavailable');
-  await expect(record.locator('dd').nth(2)).toHaveText('0'); await expect(record.locator('dd').nth(4)).toHaveText('0');
-  await page.getByRole('button', { name: 'Load more calls' }).click(); await expect(page.getByText('alice-second').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Load more payments' }).click(); await expect.poll(() => seen.length).toBe(2); expect(seen).toEqual([cursor, cursor]);
+  await page.goto('/usage'); const record = page.getByTestId('call-alice-first').filter({ visible: true });
+  await expect(record).toContainText('interrupted'); await expect(record.locator('[data-cell=input]')).toHaveText('Unavailable');
+  await expect(record.locator('[data-cell=output]')).toHaveText('0'); await expect(record.locator('[data-cell=debit]')).toHaveText('0');
+  await page.getByRole('button', { name: 'Load more calls' }).click(); await expect(page.getByText('alice-second').filter({ visible: true }).first()).toBeVisible();
+  await page.goto('/'); await page.getByRole('button', { name: 'Load more payments' }).click(); await expect.poll(() => seen.length).toBe(2); expect(seen).toEqual([cursor, cursor]);
+  await page.goto('/usage');
   user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('bob-first').first()).toBeVisible(); await expect(page.getByText('alice-first')).toHaveCount(0); await expect(page.getByRole('button', { name: /Load more/ })).toHaveCount(0);
+  await expect(page.getByText('bob-first').filter({ visible: true }).first()).toBeVisible(); await expect(page.getByText('alice-first')).toHaveCount(0); await expect(page.getByRole('button', { name: /Load more/ })).toHaveCount(0);
 });
 
 test('quote and payment expire as the browser clock advances', async ({ page }) => {
@@ -191,8 +195,8 @@ test('late history pages from a previous session do not appear in the new sessio
     }
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Load more calls' }).click(); await expect.poll(() => requested).toBe(true);
-  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText('bob-model')).toBeVisible();
+  await page.goto('/usage'); await page.getByRole('button', { name: 'Load more calls' }).click(); await expect.poll(() => requested).toBe(true);
+  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText('bob-model').filter({ visible: true })).toBeVisible();
   release(); await expect(page.getByText('alice-model')).toHaveCount(0);
 });
 
@@ -249,4 +253,42 @@ test('an order response from the previous account cannot affect the new account'
   await expect(page.getByText('Payment alice-order:', { exact: false })).toHaveCount(0); await expect(page.locator('svg[role="img"]')).toHaveCount(0);
   await expect(page.getByText('Available credits: 222')).toBeVisible();
   await expect.poll(() => balanceRequests.filter(account => account === 'bob').length).toBe(bobBalanceRequests);
+});
+
+test('usage formats large credits and fits long IDs on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const id = 'request-' + 'a'.repeat(150);
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'a', email: 'a@example.test' } } });
+    if (path === '/api/history/calls') return route.fulfill({ json: { items: [{ requestId: id, createdAt: '2025-01-01T00:00:00Z', model: 'model', status: 'completed', inputTokens: null, outputTokens: 0, multiplier: null, creditsDeducted: '12345678901234567890.5', ledgerEntryId: null }], nextCursor: null } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/usage');
+  const row = page.getByTestId(`call-${id}`).filter({ visible: true });
+  await expect(row.locator('[data-cell=input]')).toHaveText('Unavailable');
+  await expect(row.locator('[data-cell=output]')).toHaveText('0');
+  await expect(row.locator('[data-cell=debit]')).toHaveText('12,345,678,901,234,567,890.5');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('desktop usage shows and copies the full request ID with grouped tokens', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const id = 'request-abcdefghijklmnopqrstuvwxyz0123456789';
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'a', email: 'a@example.test' } } });
+    if (path === '/api/history/calls') return route.fulfill({ json: { items: [{ requestId: id, createdAt: '2025-01-01T00:00:00Z', model: 'model', status: 'completed', inputTokens: 1200, outputTokens: 0, multiplier: null, creditsDeducted: '0', ledgerEntryId: null }], nextCursor: null } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/usage');
+  const row = page.getByTestId(`call-${id}`).filter({ visible: true });
+  await expect(row.locator('[data-cell=input]')).toHaveText('1,200');
+  await expect(row.locator('[data-cell=output]')).toHaveText('0');
+  const code = row.locator('[data-cell=request] code');
+  await expect(code).toHaveText(id);
+  expect((await code.boundingBox())!.width).toBeGreaterThan(20);
+  await row.getByRole('button', { name: 'Copy request ID' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(id);
 });

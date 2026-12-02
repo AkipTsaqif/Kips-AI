@@ -1,10 +1,9 @@
 import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api, type Call, type Order, type Page } from '../api.js';
+import { api, type Order, type Page } from '../api.js';
 
 const message = (e: unknown) => e instanceof Error ? e.message : 'Request failed.';
-const unavailable = (value: string | number | null) => value === null ? 'Unavailable' : value;
 const date = (value: string) => new Date(value).toLocaleString();
 
 type SessionBoundary = { isCurrent(): boolean };
@@ -102,12 +101,6 @@ function Payments({ boundary }: { boundary: SessionBoundary }) {
     <h3>Payment history</h3>{orders?.items.length === 0 && <p>No top-ups yet.</p>}{orders ? <><ul>{orders.items.map(o => <li key={o.id}>{date(o.createdAt)} · {o.id} · {o.status} · {o.amountIdr.toLocaleString()} IDR · {o.credits} credits {(o.status === 'pending' || o.manualReview === true) && <button onClick={async () => { if (!active()) return; const sequence = ++orderSequence.current; try { const result = await api.order(o.id); if (active() && sequence === orderSequence.current) { setNow(Date.now()); setOrder(result); } } catch (e) { if (active() && sequence === orderSequence.current) setError(message(e)); } }}>Open payment</button>}</li>)}</ul>{orders.nextCursor && <button onClick={async () => { if (ordersBusy.current || !active()) return; ordersBusy.current = true; const sequence = ++ordersSequence.current; try { const next = await api.orders(orders.nextCursor!); if (active() && sequence === ordersSequence.current) setOrders({ items: [...orders.items, ...next.items], nextCursor: next.nextCursor }); } catch (e) { if (active() && sequence === ordersSequence.current) setError(message(e)); } finally { ordersBusy.current = false; } }}>Load more payments</button>}</> : <p>Unavailable</p>}<p role="alert">{error}</p></section>;
 }
 
-function History({ boundary }: { boundary: SessionBoundary }) {
-  const [calls, setCalls] = useState<Page<Call>>(); const [error, setError] = useState(''); const busy = useRef(false); const sequence = useRef(0);
-  useEffect(() => { const current = ++sequence.current; api.calls().then(result => { if (boundary.isCurrent() && current === sequence.current) setCalls(result); }).catch(e => { if (boundary.isCurrent() && current === sequence.current) setError(message(e)); }); return () => { sequence.current++; }; }, []);
-  return <section className="workspace-card history-card"><p className="eyebrow">Usage ledger</p><h2>Call history</h2>{calls?.items.length === 0 && <p>No model calls yet. Requests made with your API key will appear here.</p>}{calls && <><ul className="stack">{calls.items.map(call => <li className="record" key={call.requestId}><p><strong>{call.model}</strong> · {call.status} · {date(call.createdAt)}</p><dl><dt>Request ID</dt><dd>{call.requestId}</dd><dt>Input tokens</dt><dd>{unavailable(call.inputTokens)}</dd><dt>Output tokens</dt><dd>{unavailable(call.outputTokens)}</dd><dt>Multiplier</dt><dd>{unavailable(call.multiplier)}</dd><dt>Actual debit</dt><dd>{call.creditsDeducted}</dd><dt>Ledger entry ID</dt><dd>{unavailable(call.ledgerEntryId)}</dd></dl></li>)}</ul>{calls.nextCursor && <button onClick={async () => { if (busy.current || !boundary.isCurrent()) return; busy.current = true; const current = ++sequence.current; try { const next = await api.calls(calls.nextCursor!); if (boundary.isCurrent() && current === sequence.current) setCalls({ items: [...calls.items, ...next.items], nextCursor: next.nextCursor }); } catch (e) { if (boundary.isCurrent() && current === sequence.current) setError(message(e)); } finally { busy.current = false; } }}>Load more calls</button>}</>}<p role="alert">{error}</p></section>;
-}
-
 export function CustomerPortal({session, error, checking, boundary}: VerifiedPortal) {
-  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="legacy-content shell customer-workspace"><header className="workspace-header"><p className="eyebrow">Account overview</p><h1>Your workspace</h1><p role="alert">{error}</p></header><Payments boundary={boundary} /><History boundary={boundary} /></main>;
+  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="legacy-content shell customer-workspace"><header className="workspace-header"><p className="eyebrow">Account overview</p><h1>Your workspace</h1><p role="alert">{error}</p></header><Payments boundary={boundary} /></main>;
 }

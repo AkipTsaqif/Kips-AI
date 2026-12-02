@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { Button } from './button.js';
 
-export function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) {
+export function CopyButton({ value, label = 'Copy', iconOnly = false }: { value: string; label?: string; iconOnly?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const generation = useRef(0);
@@ -28,9 +28,9 @@ export function CopyButton({ value, label = 'Copy' }: { value: string; label?: s
   }
 
   return (
-    <Button data-slot="copy-button" type="button" variant="outline" aria-label={copied ? 'Copied' : label} onClick={copy}>
+    <Button data-slot="copy-button" type="button" variant="outline" size={iconOnly ? "icon" : "md"} className={iconOnly ? "shrink-0" : undefined} aria-label={iconOnly ? label : copied ? 'Copied' : label} onClick={copy}>
       <Copy aria-hidden="true" />
-      {copied ? 'Copied' : label}
+      {!iconOnly && (copied ? 'Copied' : label)}
     </Button>
   );
 }

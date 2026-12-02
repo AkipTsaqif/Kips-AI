@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatIdr, formatCredits, formatDate, formatDateTitle, truncateMiddle } from '../../apps/web/src/format.js';
+import { formatIdr, formatInteger, formatCredits, formatDate, formatDateTitle, truncateMiddle } from '../../apps/web/src/format.js';
 test('formatIdr groups rupiah', () => {
   for (const [value, expected] of [[0,'Rp 0'],[10,'Rp 10'],[10000,'Rp 10,000'],[50000,'Rp 50,000'],[1234567,'Rp 1,234,567']] as const) assert.equal(formatIdr(value), expected);
 });
@@ -40,4 +40,9 @@ test('countdown expiration survives effect replay and resets for a new deadline'
   assert.equal(shouldExpire(state, state.deadline, now), false);
   assert.equal(shouldExpire(state, '2026-02-01T00:00:00Z', now), true);
   assert.equal(shouldExpire(state, 'invalid', now), false);
+});
+
+test('formatInteger groups token counts', () => {
+  assert.equal(formatInteger(1200), '1,200');
+  assert.equal(formatInteger(0), '0');
 });

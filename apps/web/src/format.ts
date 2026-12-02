@@ -1,3 +1,5 @@
+const integerFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+export function formatInteger(value: number) { return integerFormatter.format(value); }
 export function formatIdr(value: number) { return `Rp ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(value)}`; }
 export function formatCredits(value: string) {
   const match = /^(-?)(\d+)(\.\d+)?(?![\s\S])/.exec(value);
