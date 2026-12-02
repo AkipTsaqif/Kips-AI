@@ -24,10 +24,10 @@ test('mobile portal shows unknown usage and only shows a valid pending QR', asyn
   const usage = page.getByTestId('call-r').filter({ visible: true });
   await expect(usage.locator('[data-cell=input]')).toHaveText('Unavailable');
   await expect(usage.locator('[data-cell=output]')).toHaveText('0');
-  await page.goto('/');
-  await page.getByRole('button', { name: '10,000 IDR' }).click();
-  await page.getByRole('button', { name: 'Get quote' }).click();
-  await page.getByRole('button', { name: 'Create payment' }).click();
+  await page.goto('/top-up');
+  await page.getByRole('button', { name: 'Rp 10,000' }).click();
+
+  await page.getByRole('button', { name: 'Pay Rp 10,000' }).click();
   await expect(page.locator('svg[role="img"]')).toBeVisible();
   status = 'paid'; await page.getByRole('button', { name: 'Refresh payment' }).click(); await expect(page.locator('svg[role="img"]')).toHaveCount(0);
   status = 'pending'; payload = null; await page.getByRole('button', { name: 'Refresh payment' }).click(); await expect(page.locator('svg[role="img"]')).toHaveCount(0);
@@ -103,8 +103,8 @@ test('pending history reopens the selected order and owner navigation works', as
     if (path === '/api/payments/orders/pending-1') return route.fulfill({ json: order });
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Open payment' }).click();
-  await expect(page.getByText('Payment pending-1:', { exact: false })).toBeVisible();
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Open payment' }).click();
+  await expect(page.getByText('Payment pending-1:', { exact: false })).toBeAttached();
   await expect(page.locator('svg[role="img"]')).toBeVisible();
   await page.locator('.mobile-menu-button').click();
   await page.getByRole('link', { name: 'Owner pricing' }).click();
@@ -131,7 +131,7 @@ test('opaque pagination and interrupted usage stay within the active account', a
   await expect(record).toContainText('interrupted'); await expect(record.locator('[data-cell=input]')).toHaveText('Unavailable');
   await expect(record.locator('[data-cell=output]')).toHaveText('0'); await expect(record.locator('[data-cell=debit]')).toHaveText('0');
   await page.getByRole('button', { name: 'Load more calls' }).click(); await expect(page.getByText('alice-second').filter({ visible: true }).first()).toBeVisible();
-  await page.goto('/'); await page.getByRole('button', { name: 'Load more payments' }).click(); await expect.poll(() => seen.length).toBe(2); expect(seen).toEqual([cursor, cursor]);
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Load more payments' }).click(); await expect.poll(() => seen.length).toBe(2); expect(seen).toEqual([cursor, cursor]);
   await page.goto('/usage');
   user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('bob-first').filter({ visible: true }).first()).toBeVisible(); await expect(page.getByText('alice-first')).toHaveCount(0); await expect(page.getByRole('button', { name: /Load more/ })).toHaveCount(0);
@@ -150,16 +150,15 @@ test('quote and payment expire as the browser clock advances', async ({ page }) 
     if (path === '/api/payments/orders' && route.request().method() === 'POST') return route.fulfill({ json: { id: 'o', status: 'pending', amountIdr: 10000, credits: '5', createdAt: expiry, expiresAt: expiry, qrisPayload: 'synthetic' } });
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
-  await page.goto('/'); await page.getByRole('button', { name: '10,000 IDR' }).click(); await page.getByRole('button', { name: 'Get quote' }).click();
-  await page.getByRole('button', { name: 'Create payment' }).click(); await expect(page.locator('svg[role="img"]')).toBeVisible();
-  await page.getByRole('button', { name: 'Get quote' }).click(); await expect(page.getByRole('button', { name: 'Create payment' })).toBeEnabled();
-  await page.clock.fastForward(6000); await expect(page.getByRole('button', { name: 'Create payment' })).toBeDisabled(); await expect(page.locator('svg[role="img"]')).toHaveCount(0);
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Rp 10,000' }).click();
+  await page.getByRole('button', { name: 'Pay Rp 10,000' }).click(); await expect(page.locator('svg[role="img"]')).toBeVisible();
+  await page.clock.fastForward(6000); await expect(page.locator('svg[role="img"]')).toHaveCount(0);
 });
 
 test('late quote and order responses cannot override newer input or selection', async ({ page }) => {
   let releaseQuote!: () => void; const quoteGate = new Promise<void>(resolve => { releaseQuote = resolve; });
   let releaseOrder!: () => void; const orderGate = new Promise<void>(resolve => { releaseOrder = resolve; });
-  let quoteRequests = 0; let orderRequests = 0; const expiry = '2099-01-01T00:00:00Z';
+  let quoteRequests = 0; let orderRequests = 0; let createdQuote = ''; const expiry = '2099-01-01T00:00:00Z';
   const order = (id: string) => ({ id, status: 'pending', amountIdr: 10000, credits: '5', createdAt: expiry, expiresAt: expiry, qrisPayload: 'synthetic' });
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
@@ -167,17 +166,25 @@ test('late quote and order responses cannot override newer input or selection', 
     if (path === '/api/keys') return route.fulfill({ json: [] });
     if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
     if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [10000, 20000], minAmountIdr: 10000, maxAmountIdr: 20000 } });
-    if (path === '/api/payments/quote') { quoteRequests++; if (quoteRequests === 1) await quoteGate; return route.fulfill({ json: { quoteId: 'q', amountIdr: 10000, credits: '5', expiresAt: expiry } }); }
-    if (path === '/api/payments/orders') { if (route.request().method() === 'POST') { orderRequests++; await orderGate; return route.fulfill({ json: order('old') }); } return route.fulfill({ json: { items: [order('new')], nextCursor: null } }); }
+    if (path === '/api/payments/quote') { const amountIdr = route.request().postDataJSON().amountIdr; quoteRequests++; if (amountIdr === 10000) await quoteGate; return route.fulfill({ json: { quoteId: `q${amountIdr}`, amountIdr, credits: amountIdr === 10000 ? '5' : '10', expiresAt: expiry } }); }
+    if (path === '/api/payments/orders') { if (route.request().method() === 'POST') { orderRequests++; createdQuote = route.request().postDataJSON().quoteId; await orderGate; return route.fulfill({ json: order('old') }); } return route.fulfill({ json: { items: [order('new')], nextCursor: null } }); }
     if (path === '/api/payments/orders/new') return route.fulfill({ json: order('new') });
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
-  await page.goto('/'); await page.getByRole('button', { name: '10,000 IDR' }).click(); await page.getByRole('button', { name: 'Get quote' }).click();
-  await expect.poll(() => quoteRequests).toBe(1); await page.getByRole('button', { name: '20,000 IDR' }).click(); releaseQuote();
-  await expect(page.getByRole('button', { name: 'Create payment' })).toHaveCount(0);
-  await page.getByRole('button', { name: '10,000 IDR' }).click(); await expect.poll(async () => { await page.getByRole('button', { name: 'Get quote' }).click(); return quoteRequests; }).toBe(2);
-  await page.getByRole('button', { name: 'Create payment' }).click(); await expect.poll(() => orderRequests).toBe(1);
-  await page.getByRole('button', { name: 'Open payment' }).click(); await expect(page.getByText('Payment new:', { exact: false })).toBeVisible(); releaseOrder();
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Rp 10,000' }).click();
+  await expect.poll(() => quoteRequests).toBe(1);
+  await page.getByLabel('Amount (IDR)').fill('20000');
+  await expect(page.getByRole('button', { name: 'Pay Rp 20,000' })).toBeDisabled();
+  await expect(page.getByText('You get 10 credits')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pay Rp 20,000' })).toBeEnabled();
+  const lateQuote = page.waitForResponse(response => response.url().endsWith('/api/payments/quote') && response.request().postDataJSON().amountIdr === 10000);
+  releaseQuote(); await (await lateQuote).finished(); await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await expect(page.getByText('You get 10 credits')).toBeVisible();
+  await page.getByRole('button', { name: 'Pay Rp 20,000' }).click(); await expect.poll(() => orderRequests).toBe(1);
+  expect(createdQuote).toBe('q20000');
+  await page.getByRole('button', { name: 'Open payment' }).click(); await expect(page.getByText('Payment new:', { exact: false })).toBeAttached();
+  const lateOrder = page.waitForResponse(response => response.url().endsWith('/api/payments/orders') && response.request().method() === 'POST');
+  releaseOrder(); await (await lateOrder).finished(); await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
   await expect(page.getByText('Payment old:', { exact: false })).toHaveCount(0);
 });
 
@@ -216,8 +223,9 @@ test('duplicate submissions and out-of-order responses do not show duplicate or 
     if (path === '/api/payments/orders/synthetic-order') { refreshes++; if (refreshes === 1) { await refreshGate; return route.fulfill({ json: order('pending') }); } return route.fulfill({ json: order('paid') }); }
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
-  await page.goto('/'); await page.getByRole('button', { name: '10,000 IDR' }).click(); await page.getByRole('button', { name: 'Get quote' }).click();
-  const create = page.getByRole('button', { name: 'Create payment' });
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Rp 10,000' }).click();
+  const create = page.getByRole('button', { name: 'Pay Rp 10,000' });
+  await expect(create).toBeEnabled();
   await create.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
   await expect.poll(() => creates).toBe(1); releaseCreate();
   await expect(page.getByText('Payment synthetic-order: pending', { exact: false })).toHaveCount(1);
@@ -244,7 +252,7 @@ test('an order response from the previous account cannot affect the new account'
     if (path === '/api/payments/orders' && route.request().method() === 'POST') { creates++; await gate; return route.fulfill({ json: { id: 'alice-order', status: 'pending', amountIdr: 10000, credits: '5', createdAt: expiry, expiresAt: expiry, qrisPayload: 'alice-synthetic-qr' } }); }
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
-  await page.goto('/'); await page.getByRole('button', { name: '10,000 IDR' }).click(); await page.getByRole('button', { name: 'Get quote' }).click(); await page.getByRole('button', { name: 'Create payment' }).click();
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Rp 10,000' }).click();  await page.getByRole('button', { name: 'Pay Rp 10,000' }).click();
   await expect.poll(() => creates).toBe(1); user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click(); await expect(page.getByText('Available credits: 222')).toBeVisible();
   const bobBalanceRequests = balanceRequests.filter(account => account === 'bob').length;
@@ -291,4 +299,98 @@ test('desktop usage shows and copies the full request ID with grouped tokens', a
   expect((await code.boundingBox())!.width).toBeGreaterThan(20);
   await row.getByRole('button', { name: 'Copy request ID' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+});
+
+test('top-up validates amounts, re-quotes expired quotes, and keeps the QR white on mobile dark mode', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') });
+  let quotes = 0; let creates = 0; let releaseRenewal!: () => void; const renewalGate = new Promise<void>(resolve => { releaseRenewal = resolve; });
+  const expiry = '2025-01-01T01:00:00Z';
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'a', email: 'a@example.test' } } });
+    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [10000], minAmountIdr: 10000, maxAmountIdr: 20000 } });
+    if (path === '/api/payments/quote') { quotes++; if (quotes === 3) await renewalGate; return route.fulfill({ json: { quoteId: `q${quotes}`, amountIdr: 10000, credits: '5', expiresAt: quotes < 3 ? '2025-01-01T00:00:05Z' : expiry } }); }
+    if (path === '/api/payments/orders' && route.request().method() === 'POST') {
+      creates++; expect(route.request().postDataJSON().quoteId).toBe('q3');
+      return route.fulfill({ json: { id: 'order', status: 'pending', amountIdr: 10000, credits: '5', createdAt: expiry, expiresAt: expiry, qrisPayload: 'synthetic', manualReview: true } });
+    }
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.addInitScript(() => localStorage.setItem('kips-ai-theme', 'dark'));
+  await page.goto('/top-up');
+  const preset = page.getByRole('button', { name: 'Rp 10,000', exact: true });
+  await preset.click();
+  await expect(preset).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('You get 5 credits')).toBeVisible();
+  await page.getByLabel('Amount (IDR)').fill('1');
+  await expect(preset).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByText('Enter an amount between Rp 10,000 and Rp 20,000.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Choose an amount' })).toBeDisabled();
+  await page.getByLabel('Amount (IDR)').fill('010000');
+  await expect(preset).toHaveAttribute('aria-pressed', 'true');
+  await preset.click();
+  await expect.poll(() => quotes).toBe(2);
+  // The second selection has a valid quote; advance beyond it and demand a fresh quote.
+  await page.clock.fastForward(6000);
+  const pay = page.getByRole('button', { name: 'Pay Rp 10,000' });
+  await pay.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect.poll(() => quotes).toBe(3); await expect(pay).toBeDisabled();
+  expect(creates).toBe(0); releaseRenewal();
+  const qr = page.locator('svg[role=img]');
+  await expect(qr).toBeVisible(); expect(creates).toBe(1);
+  await expect(qr.locator('..')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('same amount after paid creates another order with a fresh quote', async ({ page }) => {
+  let quotes = 0; const created: string[] = []; const expiry = '2099-01-01T00:00:00Z';
+  const order = (id: string, status = 'pending') => ({ id, status, amountIdr: 10000, credits: '5', createdAt: expiry, expiresAt: expiry, qrisPayload: 'synthetic' });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: expiry }, user: { id: 'a', email: 'a@example.test' } } });
+    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [10000], minAmountIdr: 10000, maxAmountIdr: 10000 } });
+    if (path === '/api/payments/quote') return route.fulfill({ json: { quoteId: `q${++quotes}`, amountIdr: 10000, credits: '5', expiresAt: expiry } });
+    if (path === '/api/payments/orders' && route.request().method() === 'POST') { created.push(route.request().postDataJSON().quoteId); return route.fulfill({ json: order(`o${created.length}`) }); }
+    if (path === '/api/payments/orders/o1') return route.fulfill({ json: order('o1', 'paid') });
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto('/top-up'); await page.getByRole('button', { name: 'Rp 10,000' }).click();
+  const pay = page.getByRole('button', { name: 'Pay Rp 10,000' }); await pay.click();
+  await expect(page.getByText('Payment o1: pending')).toBeAttached();
+  await page.getByRole('button', { name: 'Refresh payment' }).click(); await expect(page.getByText('Payment o1: paid')).toBeAttached();
+  await pay.click(); await expect(page.getByText('Payment o2: pending')).toBeAttached();
+  expect(created).toEqual(['q1', 'q2']); expect(quotes).toBe(2);
+});
+
+test('claim is single-flight and changing order clears reference while open beats refresh', async ({ page }) => {
+  const expiry = '2099-01-01T00:00:00Z'; let claims = 0; let refreshes = 0;
+  let releaseClaim!: () => void; const claimGate = new Promise<void>(resolve => { releaseClaim = resolve; });
+  let releaseRefresh!: () => void; const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
+  const order = (id: string) => ({ id, status: 'pending', amountIdr: 10000, credits: '5', createdAt: expiry, expiresAt: expiry, qrisPayload: 'synthetic', manualReview: true });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: expiry }, user: { id: 'a', email: 'a@example.test' } } });
+    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10000 } });
+    if (path === '/api/payments/orders') return route.fulfill({ json: { items: [order('one'), order('two')], nextCursor: null } });
+    if (path === '/api/payments/orders/one/claim') { claims++; await claimGate; return route.fulfill({ json: {} }); }
+    if (path === '/api/payments/orders/one') { refreshes++; if (refreshes === 2) await refreshGate; return route.fulfill({ json: order('one') }); }
+    if (path === '/api/payments/orders/two') return route.fulfill({ json: order('two') });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/top-up');
+  await page.getByTestId('payment-one').filter({ visible: true }).getByRole('button', { name: 'Open payment' }).click();
+  const reference = page.getByLabel('ShopeePay receipt transaction reference'); await reference.fill('receipt');
+  await page.getByRole('button', { name: 'Submit receipt reference' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect.poll(() => claims).toBe(1);
+  await page.getByRole('button', { name: 'Refresh payment' }).click(); await expect.poll(() => refreshes).toBe(2);
+  await page.getByTestId('payment-two').filter({ visible: true }).getByRole('button', { name: 'Open payment' }).click();
+  await expect(page.getByText('Payment two: pending')).toBeAttached(); await expect(reference).toHaveValue('');
+  const late = page.waitForResponse(response => response.url().endsWith('/api/payments/orders/one') && response.request().method() === 'GET');
+  releaseRefresh(); await (await late).finished(); releaseClaim();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await expect(page.getByText('Payment two: pending')).toBeAttached(); expect(claims).toBe(1);
 });

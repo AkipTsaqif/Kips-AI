@@ -1,106 +1,17 @@
-import type {VerifiedPortal} from '../usePortalSession.js';
-import React, { useEffect, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
-import { api, type Order, type Page } from '../api.js';
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
+import { formatCredits } from '../format.js';
+import type { VerifiedPortal } from '../usePortalSession.js';
 
-const message = (e: unknown) => e instanceof Error ? e.message : 'Request failed.';
-const date = (value: string) => new Date(value).toLocaleString();
-
-type SessionBoundary = { isCurrent(): boolean };
-
-function ManualPaymentOrder({ boundary, order, now, onOrder, onError }: { boundary: SessionBoundary; order: Order; now: number; onOrder: (order: Order) => void; onError: (error: string) => void }) {
-  const [payerReference, setPayerReference] = useState('');
-  const busy = useRef(false);
-  const sequence = useRef(0);
-  const active = () => boundary.isCurrent();
-
+export function CustomerPortal({ session, error, checking, boundary }: VerifiedPortal) {
+  const [balance, setBalance] = useState<string>();
   useEffect(() => {
-    setPayerReference('');
-    sequence.current++;
-  }, [order.id]);
-
-  async function refresh() {
-    if (!active()) return;
-    const current = ++sequence.current;
-    onError('');
-    try {
-      const result = await api.order(order.id);
-      if (active() && current === sequence.current) onOrder(result);
-    } catch (error) {
-      if (active() && current === sequence.current) onError(message(error));
-    }
-  }
-
-  async function claim(event: React.FormEvent) {
-    event.preventDefault();
-    if (busy.current || !active() || order.status !== 'pending') return;
-    const reference = payerReference.trim();
-    if (!reference) {
-      onError('Enter the ShopeePay receipt transaction reference.');
-      return;
-    }
-    busy.current = true;
-    const current = ++sequence.current;
-    onError('');
-    try {
-      await api.claimOrder(order.id, reference);
-      if (!active() || current !== sequence.current) return;
-      const result = await api.order(order.id);
-      if (active() && current === sequence.current) onOrder(result);
-    } catch (error) {
-      if (active() && current === sequence.current) onError(message(error));
-    } finally {
-      busy.current = false;
-    }
-  }
-
-  const manual = order.manualReview === true;
-  const expiredByClock = order.status === 'pending' && Number.isFinite(Date.parse(order.expiresAt)) && Date.parse(order.expiresAt) <= now;
-  return <div className="payment-order">
-    <p>Payment {order.id}: {order.status} · {order.amountIdr.toLocaleString()} IDR · {order.credits} credits · expires {date(order.expiresAt)}</p>
-    {manual ? <div className="manual-payment">
-      <h3>ShopeePay manual review</h3>
-      {order.status === 'pending' && !expiredByClock && <>
-        {order.qrisPayload && <QRCodeSVG value={order.qrisPayload} marginSize={4} size={256} title="Scan to pay with QRIS" />}
-        <p>Complete the ShopeePay payment using the instructions for this order. After paying, enter the transaction reference shown on your ShopeePay receipt.</p>
-        <p className="notice notice-warning"><strong>Important:</strong> the receipt reference is a payer-submitted reference, not evidence that settlement has been verified. An owner will check the merchant transaction and customer independently.</p>
-        <form className="stack" onSubmit={claim}>
-          <label>ShopeePay receipt transaction reference<input value={payerReference} onChange={event => setPayerReference(event.target.value)} autoComplete="off" placeholder="Enter the reference from your receipt" /></label>
-          <button type="submit" disabled={busy.current || !payerReference.trim()}>Submit receipt reference</button>
-        </form>
-      </>}
-      {expiredByClock && <p role="status">This payment may have expired. Refresh before submitting a receipt reference.</p>}
-      {order.status === 'claimed' && <p role="status">Receipt reference submitted. Your payment remains pending while the owner independently verifies the merchant transaction.</p>}
-      {order.status === 'paid' && <p role="status">Payment approved. Your credits are available.</p>}
-      {order.status === 'expired' && <p role="status">This payment expired. Create a new payment to try again.</p>}
-    </div> : order.status === 'pending' && order.qrisPayload && Date.parse(order.expiresAt) > now ? <QRCodeSVG value={order.qrisPayload} marginSize={4} size={256} title="Scan to pay with QRIS" /> : <p>Scan instructions unavailable.</p>}
-    <button type="button" onClick={() => void refresh()}>Refresh payment</button>
-  </div>;
-}
-
-function Payments({ boundary }: { boundary: SessionBoundary }) {
-  const [balance, setBalance] = useState<string>(); const [options, setOptions] = useState<Awaited<ReturnType<typeof api.options>>>(); const [amount, setAmount] = useState(''); const [quote, setQuote] = useState<Awaited<ReturnType<typeof api.quote>>>(); const [order, setOrder] = useState<Order>(); const [orders, setOrders] = useState<Page<Order>>(); const [error, setError] = useState('');
-  const [now, setNow] = useState(Date.now());
-  const balanceRequest = useRef(0); const ordersSequence = useRef(0); const ordersBusy = useRef(false); const quoteSequence = useRef(0); const orderSequence = useRef(0); const quoteBusy = useRef(false); const orderBusy = useRef(false);
-  const active = () => boundary.isCurrent();
-  async function load() {
-    const balanceSequence = ++balanceRequest.current; const historySequence = ++ordersSequence.current;
-    const results = await Promise.allSettled([api.balance(), api.options(), api.orders()] as const);
-    if (!active()) return;
-    if (results[0].status === 'fulfilled' && balanceSequence === balanceRequest.current) setBalance(results[0].value.availableCredits);
-    if (results[1].status === 'fulfilled') setOptions(results[1].value);
-    if (results[2].status === 'fulfilled' && historySequence === ordersSequence.current) setOrders(results[2].value);
-    if (results.some(r => r.status === 'rejected')) setError('Some payment data is unavailable. Please try again later.');
-  }
-  function clearQuote() { quoteSequence.current++; orderSequence.current++; setQuote(undefined); }
-  useEffect(() => { void load(); return () => { orderSequence.current++; ordersSequence.current++; balanceRequest.current++; quoteSequence.current++; }; }, []);
-  useEffect(() => { if (!order && !quote) return; setNow(Date.now()); const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, [order, quote]);
-  return <section className="workspace-card wallet-card"><p className="eyebrow">Wallet</p><h2>Balance and top-up</h2><p className="metric"><span className="metric__label">Available credits:</span> <strong className="metric__value">{balance ?? 'Unavailable'}</strong></p>{options && <><div className="flex flex-wrap gap-2">{options.presetAmountsIdr.map(n => <button key={n} aria-pressed={amount === String(n)} onClick={() => { setAmount(String(n)); clearQuote(); }}>{n.toLocaleString()} IDR</button>)}</div><form onSubmit={async e => { e.preventDefault(); if (quoteBusy.current || !active()) return; quoteBusy.current = true; const sequence = ++quoteSequence.current; setError(''); setQuote(undefined); try { const result = await api.quote(Number(amount)); if (active() && sequence === quoteSequence.current) { setNow(Date.now()); setQuote(result); } } catch (err) { if (active() && sequence === quoteSequence.current) setError(message(err)); } finally { quoteBusy.current = false; } }}><label>Amount (IDR)<input type="number" required min={options.minAmountIdr} max={options.maxAmountIdr} step="1" value={amount} onChange={e => { setAmount(e.target.value); clearQuote(); }} /></label><button>Get quote</button></form></>}
-    {quote && <div><p>{quote.amountIdr.toLocaleString()} IDR → {quote.credits} credits. Expires {date(quote.expiresAt)}.</p><button disabled={Date.parse(quote.expiresAt) <= now} onClick={async () => { if (orderBusy.current || !active() || Date.parse(quote.expiresAt) <= Date.now()) return; orderBusy.current = true; const sequence = ++orderSequence.current; try { const result = await api.createOrder(quote.quoteId); if (active() && sequence === orderSequence.current) { setNow(Date.now()); setOrder(result); clearQuote(); await load(); } } catch (e) { if (active() && sequence === orderSequence.current) setError(message(e)); } finally { orderBusy.current = false; } }}>Create payment</button></div>}
-    {order && <ManualPaymentOrder boundary={boundary} order={order} now={now} onOrder={next => { setNow(Date.now()); setOrder(next); void load(); }} onError={setError} />}
-    <h3>Payment history</h3>{orders?.items.length === 0 && <p>No top-ups yet.</p>}{orders ? <><ul>{orders.items.map(o => <li key={o.id}>{date(o.createdAt)} · {o.id} · {o.status} · {o.amountIdr.toLocaleString()} IDR · {o.credits} credits {(o.status === 'pending' || o.manualReview === true) && <button onClick={async () => { if (!active()) return; const sequence = ++orderSequence.current; try { const result = await api.order(o.id); if (active() && sequence === orderSequence.current) { setNow(Date.now()); setOrder(result); } } catch (e) { if (active() && sequence === orderSequence.current) setError(message(e)); } }}>Open payment</button>}</li>)}</ul>{orders.nextCursor && <button onClick={async () => { if (ordersBusy.current || !active()) return; ordersBusy.current = true; const sequence = ++ordersSequence.current; try { const next = await api.orders(orders.nextCursor!); if (active() && sequence === ordersSequence.current) setOrders({ items: [...orders.items, ...next.items], nextCursor: next.nextCursor }); } catch (e) { if (active() && sequence === ordersSequence.current) setError(message(e)); } finally { ordersBusy.current = false; } }}>Load more payments</button>}</> : <p>Unavailable</p>}<p role="alert">{error}</p></section>;
-}
-
-export function CustomerPortal({session, error, checking, boundary}: VerifiedPortal) {
-  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="legacy-content shell customer-workspace"><header className="workspace-header"><p className="eyebrow">Account overview</p><h1>Your workspace</h1><p role="alert">{error}</p></header><Payments boundary={boundary} /></main>;
+    let mounted = true;
+    void api.balance().then(result => { if (mounted && boundary.isCurrent()) setBalance(result.availableCredits); }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined} className="legacy-content shell customer-workspace">
+    <header className="workspace-header"><h1>Your workspace</h1><p role="alert">{error}</p></header>
+    <p>Available credits: <span>{balance === undefined ? 'Unavailable' : formatCredits(balance)}</span></p>
+  </main>;
 }

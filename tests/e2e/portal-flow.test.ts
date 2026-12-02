@@ -72,16 +72,17 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await registerAndSignIn(pageB, uiOrigin, fixture, 'b@example.test');
 
     // A creates a real order through the portal and sees the backend-generated QR.
-    await expect(pageA.getByRole('heading', { name: 'Balance and top-up' })).toBeVisible();
-    await pageA.getByRole('button', { name: '10 IDR', exact: true }).click();
-    await pageA.getByRole('button', { name: 'Get quote', exact: true }).click();
-    await pageA.getByRole('button', { name: 'Create payment', exact: true }).click();
-    const pendingPayment = pageA.getByText(/^Payment [^:]+: pending/);
-    await expect(pendingPayment).toBeVisible();
-    await expect(pageA.locator('svg[role="img"]')).toBeVisible();
-    const paymentLine = await pendingPayment.textContent();
-    const orderId = /^Payment ([^:]+):/.exec(paymentLine ?? '')?.[1];
+    await navigate(pageA, 'Top up');
+    await expect(pageA.getByRole('heading', { name: 'Top up' })).toBeVisible();
+    await pageA.getByRole('button', { name: 'Rp 10', exact: true }).click();
+    await expect(pageA.getByText('You get 10 credits')).toBeVisible();
+    await pageA.getByRole('button', { name: 'Pay Rp 10', exact: true }).click();
+    const orderCard = pageA.locator('[data-order-id]');
+    await expect(orderCard).toHaveAttribute('data-order-status', 'pending');
+    const orderId = await orderCard.getAttribute('data-order-id');
     assert.ok(orderId, 'portal did not render an order id');
+    await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: pending`))).toBeAttached();
+    await expect(pageA.locator('svg[role="img"]')).toBeVisible();
 
     // A reference alone is not settlement. The owner verifies it separately.
     const reference = 'SYNTHETIC-RECEIPT-4242';
@@ -101,7 +102,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await claim.getByRole('button', { name: 'Approve verified payment' }).click();
     await expect(claim).toHaveCount(0);
     await pageA.getByRole('button', { name: 'Refresh payment', exact: true }).click();
-    await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: paid`))).toBeVisible();
+    await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: paid`))).toBeAttached();
     await expect(pageA.getByText(/^Available credits: 10$/)).toBeVisible();
 
     // Key creation is real; the secret is then used against the real gateway in this context.
@@ -177,8 +178,9 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await pageB.reload();
     await expect(pageB.getByText(/^Available credits: 0$/)).toBeVisible();
     // B is isolated both in a separate browser context and when A's page switches accounts.
-    const paymentsSectionB = section(pageB, 'Balance and top-up');
-    await expect(paymentsSectionB.locator('li')).toHaveCount(0);
+    await navigate(pageB, 'Top up');
+    await expect(pageB.getByText('No top-ups yet.')).toBeVisible();
+    await expect(pageB.getByTestId(/^payment-/)).toHaveCount(0);
     await expect(pageB.getByText(orderId, { exact: false })).toHaveCount(0);
     await navigate(pageB, 'Usage');
     const historySectionB = section(pageB, 'Call history');
@@ -198,7 +200,9 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(pageA.locator('.app-sidebar').getByText('b@example.test', { exact: true })).toBeVisible();
     await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await expect(pageA.getByText(/^Available credits: 0$/)).toBeVisible();
-    await expect(section(pageA, 'Balance and top-up').locator('li')).toHaveCount(0);
+    await navigate(pageA, 'Top up');
+    await expect(pageA.getByText('No top-ups yet.')).toBeVisible();
+    await expect(pageA.getByTestId(/^payment-/)).toHaveCount(0);
     await expect(pageA.getByText(orderId, { exact: false })).toHaveCount(0);
     await navigate(pageA, 'Usage');
     await expect(pageA.getByText('No calls yet')).toBeVisible();

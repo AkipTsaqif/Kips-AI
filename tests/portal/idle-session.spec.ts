@@ -30,7 +30,7 @@ test('session expiry clears private data without focus and ignores late response
     return route.fulfill({ status: 404 });
   });
 
-  await page.goto('/');
+  await page.goto('/top-up');
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await page.locator('.mobile-menu-button').click();
   await page.getByRole('link', { name: 'API keys' }).click();

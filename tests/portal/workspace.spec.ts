@@ -41,7 +41,7 @@ test('switching back to the same account preserves an unfinished top-up without 
     if(path==='/api/payments/options')return r.fulfill({json:{minAmountIdr:1,maxAmountIdr:10000,presetAmountsIdr:[500]}});
     return r.fulfill({json:path==='/api/keys'?[]:{items:[],nextCursor:null}});
   });
-  await page.goto('/'); const amount=page.getByLabel('Amount (IDR)'); await amount.fill('1234');
+  await page.goto('/top-up'); const amount=page.getByLabel('Amount (IDR)'); await amount.fill('1234');
   const before=sessionChecks, reads=balanceReads;
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await expect.poll(()=>sessionChecks).toBeGreaterThan(before);

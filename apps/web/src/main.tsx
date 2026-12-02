@@ -13,6 +13,7 @@ import { usePortalSession } from './usePortalSession.js';
 import { CustomerPortal } from './pages/CustomerPortal.js';
 import { Usage } from './pages/Usage.js';
 import { Keys } from './pages/Keys.js';
+import { TopUp } from './pages/TopUp.js';
 import { Auth } from './pages/Auth.js';
 import { Button } from './ui/button.js';
 import { Workspace } from './Workspace.js';
@@ -49,7 +50,7 @@ function App() {
   return <div onClick={navigate}><Workspace key={account.session.user.id} path={path} {...account}>
     {path === '/owner/pricing' ? <OwnerPricing />
       : path === '/owner/payments' ? <OwnerPayments {...account} />
-      : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : <CustomerPortal {...account} />}
+      : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : <CustomerPortal {...account} />}
   </Workspace></div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
