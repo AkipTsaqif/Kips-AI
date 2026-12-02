@@ -8,9 +8,9 @@ import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
 
 type LocalOptions = { databaseURL: string; origin: string; host: string; port: number; password: string; authSecret: string };
 const root = new URL('../../', import.meta.url);
-const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay'];
+const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate'];
 
-async function prepare(db: pg.Pool) {
+export async function prepare(db: pg.Pool) {
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -20,8 +20,12 @@ async function prepare(db: pg.Pool) {
       const objects = await client.query("SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace LIMIT 1");
       if (objects.rowCount) throw new Error('Refusing a nonempty database without the local rehearsal marker');
       for (const name of migrations) await client.query(await readFile(new URL(`db/migrations/${name}.sql`, root), 'utf8'));
-      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (6)");
-    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=6')).rowCount) throw new Error('Unsupported rehearsal database version');
+      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (7)");
+    } else if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=6')).rowCount) {
+      const rate = await client.query("SELECT to_regclass('public.payment_topup_rate') AS rate");
+      if (!rate.rows[0].rate) await client.query(await readFile(new URL('db/migrations/007_topup_rate.sql', root), 'utf8'));
+      await client.query('UPDATE kips_local_rehearsal SET version=7 WHERE version=6');
+    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=7')).rowCount) throw new Error('Unsupported rehearsal database version');
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }

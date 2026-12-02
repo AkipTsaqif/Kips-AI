@@ -23,6 +23,15 @@ export type PaymentOptions = {
   now?: () => Date;
 };
 
+// A default is displayable only when its fixed-point units yield an exact,
+// safely representable integer rupiah price per million whole tokens.
+export function defaultTopupRate(creditsPerIdr: bigint): number | null {
+  const numerator = 1_000_000_000_000n;
+  if (numerator % creditsPerIdr !== 0n) return null;
+  const rate = numerator / creditsPerIdr;
+  return rate <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(rate) : null;
+}
+
 export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, options) => {
   const { database, gateway } = options;
   const ttl = options.quoteTtlMs ?? 900_000;
@@ -37,15 +46,23 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
     return { id: row.id, amountIdr: Number(row.amount_idr), credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
   };
   const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
-  app.get('/api/payments/options', async () => ({ presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr }));
+  app.get('/api/payments/options', async () => {
+    const result = await database.query('SELECT idr_per_million_tokens FROM payment_topup_rate ORDER BY version DESC LIMIT 1');
+    const rate = result.rows[0] ? Number(result.rows[0].idr_per_million_tokens) : defaultTopupRate(options.creditsPerIdr);
+    return { presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr, tokensRate: rate === null ? null : { idrPerMillionTokens: rate } };
+  });
   app.post<{ Body: { amountIdr?: unknown } }>('/api/payments/quote', async (request, reply) => {
     if (!origin(request)) return reply.code(403).send({ error: 'Invalid origin' });
     const account = await user(request);
     if (!account) return reply.code(401).send({ error: 'Verified session required' });
     const amount = request.body?.amountIdr;
     if (!validAmount(amount)) return reply.code(400).send({ error: 'Invalid amount' });
-    const id = randomUUID(), credits = BigInt(amount) * options.creditsPerIdr, expires = new Date(now().getTime() + ttl);
-    await database.query('INSERT INTO payment_quote (id,user_id,amount_idr,credits,expires_at) VALUES ($1,$2,$3,$4,$5)', [id, account, amount, credits.toString(), expires]);
+    const rate = (await database.query('SELECT version, idr_per_million_tokens FROM payment_topup_rate ORDER BY version DESC LIMIT 1')).rows[0];
+    const credits = rate ? (BigInt(amount) * 1_000_000n / BigInt(rate.idr_per_million_tokens)) * 1_000_000n : BigInt(amount) * options.creditsPerIdr;
+    if (rate && credits === 0n) return reply.code(400).send({ error: 'Amount too small for the current rate' });
+    if (credits > MAX_UNITS) return reply.code(400).send({ error: 'Invalid amount' });
+    const id = randomUUID(), expires = new Date(now().getTime() + ttl);
+    await database.query('INSERT INTO payment_quote (id,user_id,amount_idr,credits,expires_at,topup_rate_version) VALUES ($1,$2,$3,$4,$5,$6)', [id, account, amount, credits.toString(), expires, rate?.version ?? null]);
     return { quoteId: id, amountIdr: amount, credits: formatUnits(credits), expiresAt: expires.toISOString() };
   });
   app.post<{ Body: { quoteId?: unknown } }>('/api/payments/orders', async (request, reply) => {

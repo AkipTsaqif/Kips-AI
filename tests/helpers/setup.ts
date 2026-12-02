@@ -4,7 +4,7 @@ import { createAuth } from '../../apps/api/src/auth/auth.js';
 import { createApp } from '../../apps/api/src/app.js';
 import { createKeyStore } from '../../apps/api/src/keys/keys.js';
 
-export async function setup() {
+export async function setup(options: { omitTopupRate?: boolean } = {}) {
   const connectionString = process.env.TEST_DATABASE_URL;
   if (!connectionString) throw new Error('TEST_DATABASE_URL must point to a fresh disposable database');
   const database = new pg.Pool({ connectionString });
@@ -16,6 +16,7 @@ export async function setup() {
   await database.query(await readFile('db/migrations/004_payments.sql', 'utf8'));
   await database.query(await readFile('db/migrations/005_payment_reconciliation_identity.sql', 'utf8'));
   await database.query(await readFile('db/migrations/006_manual_shopeepay.sql', 'utf8'));
+  if (!options.omitTopupRate) await database.query(await readFile('db/migrations/007_topup_rate.sql', 'utf8'));
   const messages: { to: string; subject: string; url: string }[] = [];
   const baseURL = 'http://127.0.0.1:3000';
   const auth = createAuth(database, baseURL, 'local-test-secret-at-least-thirty-two-characters-long', { clientId: 'fixture', clientSecret: 'fixture' }, { async send(to, subject, url) { messages.push({ to, subject, url }); } });

@@ -1,6 +1,6 @@
 import { createShopeePayManualGateway } from './payments/shopeepay.js';
 import { manualShopeePayRoutes } from './payments/manual.js';
-import { paymentRoutes } from './payments/routes.js';
+import { defaultTopupRate, paymentRoutes } from './payments/routes.js';
 import Fastify from 'fastify';
 import type { Auth } from './auth/auth.js';
 import { createKeyStore } from './keys/keys.js';
@@ -173,6 +173,18 @@ export function createApp(options: CreateAppOptions) {
     const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
     const last = page.at(-1);
     return { items, nextCursor: rows.rows.length > limit && last ? Buffer.from(JSON.stringify({ createdAt: last.cursor_time, id: last.id })).toString('base64url') : null };
+  });
+  app.get('/api/owner/topup-rate', { preHandler: requireOwner }, async () => {
+    const result = await database.query('SELECT * FROM payment_topup_rate ORDER BY version DESC');
+    const history = result.rows.map(row => ({ version: row.version as string, idrPerMillionTokens: Number(row.idr_per_million_tokens), ownerAccountId: row.owner_id as string, effectiveAt: row.effective_at as Date }));
+    return { current: history[0] ?? null, history, defaultIdrPerMillionTokens: options.payments ? defaultTopupRate(options.payments.creditsPerIdr) : null };
+  });
+  app.post<{ Body: { idrPerMillionTokens: number } }>('/api/owner/topup-rate', {
+    preHandler: [requireOrigin, requireOwner],
+    schema: { body: { type: 'object', additionalProperties: false, required: ['idrPerMillionTokens'], properties: { idrPerMillionTokens: { type: 'integer', minimum: 1, maximum: 1000000000 } } } },
+  }, async (request, reply) => {
+    const result = await database.query('INSERT INTO payment_topup_rate (idr_per_million_tokens,owner_id) VALUES ($1,$2) RETURNING version,effective_at', [request.body.idrPerMillionTokens, options.ownerAccountId!]);
+    return reply.code(201).send({ version: result.rows[0].version, effectiveAt: result.rows[0].effective_at });
   });
   app.get('/api/owner/prices', { preHandler: requireOwner }, async () => {
     const result = await database.query('SELECT version, model, multiplier, owner_id, effective_at FROM billing_price ORDER BY version DESC');

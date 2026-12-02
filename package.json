@@ -11,6 +11,7 @@
     "build": "vite build --config apps/web/vite.config.ts",
     "test": "npm run test:identity && npm run test:contract && npm run test:billing && npm run test:gateway && npm run test:payments && npm run test:customer-flow",
     "test:payments": "sh tests/payments/run.sh && npm run test:reconciliation && npm run test:manual",
+    "test:topup-rate": "sh tests/scripts/disposable-db.sh topup-rate",
     "test:manual": "tsx --test tests/payments/qris.test.ts && sh tests/scripts/disposable-db.sh manual && sh tests/scripts/disposable-db.sh manual-flow",
     "test:reconciliation": "sh tests/scripts/disposable-db.sh reconciliation",
     "test:portal:integrated": "npm run build && sh tests/scripts/disposable-db.sh portal-flow",

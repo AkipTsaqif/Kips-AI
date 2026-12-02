@@ -62,3 +62,11 @@ test('ApiError exposes status and optional server error without changing its mes
   globalThis.fetch = async () => new Response('not json', { status: 500 });
   await assert.rejects(api.account(), error => error instanceof ApiError && error.serverError === undefined);
 });
+
+test('top-up rate endpoints use the owner contracts', async () => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  globalThis.fetch = async (input, init) => { requests.push({ url: String(input), init }); return Response.json({}); };
+  await api.topupRate(); await api.setTopupRate(15000); await api.options();
+  assert.deepEqual(requests.map(r => [r.url, r.init?.method]), [['/api/owner/topup-rate', 'GET'], ['/api/owner/topup-rate', 'POST'], ['/api/payments/options', 'GET']]);
+  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { idrPerMillionTokens: 15000 });
+});

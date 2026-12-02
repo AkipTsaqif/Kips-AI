@@ -1,5 +1,6 @@
 export type Account = { id: string; email: string; isOwner: boolean; models: string[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
+export type TopupRate = { version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
 export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
 export type Key = { id: string; created_at: string; revoked_at: string | null };
 export type Call = { requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
@@ -64,6 +65,8 @@ export const api = {
   account: () => request<Account>('/api/account'),
   prices: () => request<Price[]>('/api/owner/prices'),
   setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
+  topupRate: () => request<{ current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),
+  setTopupRate: (idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { idrPerMillionTokens }),
   linkGoogle: () => request<{ url: string }>('/api/auth/link-social', 'POST', { provider: 'google', callbackURL: location.origin }),
   session: () => request<Session>('/api/auth/get-session'),
   auth: <T = unknown>(action: string, body: object) => request<T>(`/api/auth/${action}`, 'POST', body),
@@ -71,7 +74,7 @@ export const api = {
   createKey: () => request<{ id: string; key: string }>('/api/keys', 'POST', {}),
   revokeKey: (id: string) => request<void>(`/api/keys/${encodeURIComponent(id)}`, 'DELETE'),
   balance: () => request<{ availableCredits: string }>('/api/balance'),
-  options: () => request<{ presetAmountsIdr: number[]; minAmountIdr: number; maxAmountIdr: number }>('/api/payments/options'),
+  options: () => request<{ presetAmountsIdr: number[]; minAmountIdr: number; maxAmountIdr: number; tokensRate: { idrPerMillionTokens: number } | null }>('/api/payments/options'),
   quote: (amountIdr: number) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr }),
   createOrder: (quoteId: string) => request<Order>('/api/payments/orders', 'POST', { quoteId }),
   order: (id: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}`),
