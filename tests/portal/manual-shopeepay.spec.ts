@@ -27,6 +27,6 @@ test('customer submits a ShopeePay receipt reference and stays pending until own
   await page.getByLabel('ShopeePay receipt transaction reference').fill('payer-receipt-1');
   await page.getByRole('button', { name: 'Submit receipt reference' }).click();
   await expect.poll(() => claimBody).toEqual({ payerReference: 'payer-receipt-1' });
-  await expect(page.getByText('Receipt reference submitted. We will add the credits after we confirm the payment. This order remains pending until then.')).toBeVisible();
-  await expect(page.getByText('Available credits: 0')).toBeVisible();
+  await expect(page.getByText('Receipt reference submitted. We will add the tokens after we confirm the payment. This order remains pending until then.')).toBeVisible();
+  await expect(page.getByText('Available tokens: 0')).toBeVisible();
 });

@@ -30,7 +30,7 @@ test('Firefox keyboard selection saves the changed model', async ({ page }) => {
   await page.keyboard.press('ArrowDown');
   await expect(select).toHaveValue('model-b');
   await page.getByLabel('Multiplier').fill('2.5');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => posted).toEqual({ model: 'model-b', multiplier: '2.5' });
   const state = await select.evaluate(element => { const state = (window as any).__selectTest; return { same: state.element === element, hidden: state.hidden, events: state.events }; });
   console.log('Firefox select diagnostics:', JSON.stringify({ ...state, sessions: sessions - before }));

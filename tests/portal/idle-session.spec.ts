@@ -68,7 +68,7 @@ test('session expiry ignores a late balance response while Overview remains moun
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   const response = page.waitForResponse(r => r.url().endsWith('/api/balance'));
   release(); await (await response).finished();
-  await expect(page.getByText('Available credits: 123')).toHaveCount(0);
+  await expect(page.getByText('Available tokens: 123')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 });
 

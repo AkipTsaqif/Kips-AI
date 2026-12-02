@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Price } from '../api.js';
-import { formatDate, formatDateTitle } from '../format.js';
+import { api, type Price, type TopupRate } from '../api.js';
+import { formatDate, formatDateTitle, formatIdr } from '../format.js';
 import { useAccount } from '../hooks/useAccount.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
 import { Button, Card, DataTable, Field, Label, Notice, PageHeader, Select, type DataTableColumn } from '../ui/index.js';
@@ -12,6 +12,75 @@ const columns: DataTableColumn<Price>[] = [
   { key: 'effective', header: 'Effective at', cell: price => <time title={formatDateTitle(price.effectiveAt)}>{formatDate(price.effectiveAt)}</time> },
   { key: 'owner', header: 'Owner', cell: price => <code className="block truncate" title={price.ownerAccountId}>{price.ownerAccountId || 'Unavailable'}</code> },
 ];
+
+const rateColumns: DataTableColumn<TopupRate>[] = [
+  { key: 'version', header: 'Version', mobileHeader: true, cell: rate => rate.version },
+  { key: 'rate', header: 'Rp per 1M tokens', align: 'right', cell: rate => formatIdr(rate.idrPerMillionTokens) },
+  { key: 'effective', header: 'Effective at', cell: rate => <time title={formatDateTitle(rate.effectiveAt)}>{formatDate(rate.effectiveAt)}</time> },
+  { key: 'owner', header: 'Owner', cell: rate => <code className="block truncate" title={rate.ownerAccountId}>{rate.ownerAccountId || 'Unavailable'}</code> },
+];
+
+type RateData = Awaited<ReturnType<typeof api.topupRate>>;
+
+function TopupRateCard({ boundary }: Pick<VerifiedPortal, 'boundary'>) {
+  const [data, setData] = useState<RateData>();
+  const [value, setValue] = useState('');
+  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const active = useRef(false);
+  const sequence = useRef(0);
+  const number = Number(value);
+  const valid = /^\d+$/.test(value) && Number.isSafeInteger(number) && number >= 1;
+
+  async function load() {
+    const current = ++sequence.current;
+    try {
+      const result = await api.topupRate();
+      if (active.current && boundary.isCurrent() && current === sequence.current) setData(result);
+    } catch {
+      if (active.current && boundary.isCurrent() && current === sequence.current) setData(undefined);
+    }
+  }
+
+  useEffect(() => {
+    active.current = true;
+    void load();
+    return () => { active.current = false; sequence.current++; };
+  }, []);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy.current || !boundary.isCurrent() || !valid) return;
+    busy.current = true;
+    setPending(true);
+    setMessage('');
+    try {
+      await api.setTopupRate(number);
+      if (!active.current || !boundary.isCurrent()) return;
+      await load();
+      if (active.current && boundary.isCurrent()) setMessage('Rate saved.');
+    } catch {
+      if (active.current && boundary.isCurrent()) setMessage('Could not save the rate. Check the value and owner session.');
+    } finally {
+      busy.current = false;
+      if (active.current && boundary.isCurrent()) setPending(false);
+    }
+  }
+
+  return <Card className="space-y-4 p-5">
+    <h2 className="text-xl font-bold">Top-up rate</h2>
+    <p>How many tokens a customer gets per rupiah. Applies to new quotes only.</p>
+    {data && (data.current ? <p>{formatIdr(data.current.idrPerMillionTokens)} per 1M tokens · Effective <time title={formatDateTitle(data.current.effectiveAt)}>{formatDate(data.current.effectiveAt)}</time></p> : <p>Using the server default: {data.defaultIdrPerMillionTokens == null ? 'Not set' : `${formatIdr(data.defaultIdrPerMillionTokens)} per 1M tokens`}</p>)}
+    <form onSubmit={save} className="max-w-md space-y-4" aria-busy={pending}>
+      <Field label="Rp per 1M tokens" type="number" inputMode="numeric" min={1} step={1} required value={value} onChange={event => setValue(event.target.value)} />
+      {valid && <p>Rp 50,000 buys {(50000n * 1000000n / BigInt(number)).toLocaleString('en-US')} tokens</p>}
+      <Button type="submit" disabled={pending || !valid}>{pending ? 'Saving…' : 'Save rate'}</Button>
+    </form>
+    <p aria-live="polite" className={message ? '' : 'sr-only'}>{message}</p>
+    {data && data.history.length > 0 && <DataTable columns={rateColumns} rows={data.history} getRowKey={rate => rate.version} rowProps={rate => ({ 'data-testid': `rate-${rate.version}` })} />}
+  </Card>;
+}
 
 export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
   const { models, loading: modelsLoading } = useAccount(boundary);
@@ -71,12 +140,14 @@ export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
   const current = sorted.find(price => price.model === model);
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
-      <PageHeader title="Owner pricing" description="Set the multiplier used when enabled models reserve and settle customer credits." />
+      <PageHeader title="Owner pricing" description="Set the top-up rate and per-model multipliers." />
       {error && <Notice variant="error">{error}</Notice>}
       <p role="status" aria-live="polite" className={message ? '' : 'sr-only'}>{message}</p>
+      <TopupRateCard boundary={boundary} />
       {!modelsLoading && models.length === 0 && <Notice role="note">No models are available.</Notice>}
       <Card className="space-y-4 p-5">
-        <h2 className="text-xl font-bold">Set multiplier</h2>
+        <h2 className="text-xl font-bold">Model multiplier</h2>
+        <p>1.0 = one token per token processed. Use more than 1.0 for expensive models.</p>
         <form onSubmit={save} className="max-w-md space-y-4" aria-busy={savePending}>
           <div data-slot="field" className="space-y-1"><Label htmlFor="pricing-model">Model</Label><Select id="pricing-model" value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item} value={item}>{item}</option>)}</Select></div>
           <Field label="Multiplier" value={multiplier} onChange={event => setMultiplier(event.target.value)} required inputMode="decimal" placeholder="e.g. 1.000000" />

@@ -9,7 +9,7 @@ const columns: DataTableColumn<Call>[] = [
   { key: 'time', header: 'Time', mobileHeader: true, cell: call => <time title={formatDateTitle(call.createdAt)}>{formatDate(call.createdAt)}</time> },
   { key: 'model', header: 'Model', cell: call => call.model },
   { key: 'status', header: 'Status', mobileHeader: true, cell: call => <StatusBadge status={call.status} /> },
-  { key: 'credits', header: 'Credits used', align: 'right', cell: call => call.creditsDeducted == null ? 'Unavailable' : formatCredits(call.creditsDeducted) },
+  { key: 'credits', header: 'Tokens used', align: 'right', cell: call => call.creditsDeducted == null ? 'Unavailable' : formatCredits(call.creditsDeducted) },
 ];
 
 export function Overview({ boundary, checking, error }: VerifiedPortal) {
@@ -30,11 +30,11 @@ export function Overview({ boundary, checking, error }: VerifiedPortal) {
   const baseUrl = `${location.origin}/v1`;
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <section className="min-w-0 space-y-6">
-      <PageHeader title="Your workspace" description="Your credits, keys and recent API calls." />
+      <PageHeader title="Your workspace" description="Your tokens, keys and recent API calls." />
       {error && <Notice variant="error">{error}</Notice>}
       {pending && <Notice variant="warning">You have a payment waiting. {formatIdr(order.amountIdr)} · expires in <Countdown until={order.expiresAt} onExpire={() => setExpired(true)} /> <a className="font-bold underline" href="/top-up">Continue payment</a></Notice>}
       <div className="grid min-w-0 gap-4 md:grid-cols-2">
-        <Card className="space-y-4 p-5"><BalanceStat balance={balance} /><Button asChild><a href="/top-up">Top up</a></Button></Card>
+        <Card className="space-y-4 p-5"><BalanceStat balance={balance} /><p className="text-sm text-muted-foreground">Standard models use 1 token per token processed. Some models cost more.</p><Button asChild><a href="/top-up">Top up</a></Button></Card>
         <Card className="min-w-0 space-y-4 p-5">
           <h2 className="text-xl font-bold">Quick actions</h2>
           <div className="flex flex-wrap gap-2"><Button variant="outline" asChild><a href="/keys">Create a key</a></Button><Button variant="outline" asChild><a href="/usage">View usage</a></Button></div>

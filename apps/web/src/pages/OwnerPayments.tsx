@@ -73,7 +73,7 @@ function ClaimRow({ claim, boundary, onApproved }: ClaimRowProps) {
             <div><dt className="text-muted-foreground">Customer</dt><dd className="break-all">{claim.userId}</dd></div>
             <div><dt className="text-muted-foreground">Claimed at</dt><dd>{formatDate(claim.claimedAt)}</dd></div>
             <div><dt className="text-muted-foreground">Claimed amount</dt><dd>{formatIdr(claim.amountIdr)}</dd></div>
-            <div><dt className="text-muted-foreground">Credits</dt><dd>{formatCredits(claim.credits)}</dd></div>
+            <div><dt className="text-muted-foreground">Tokens</dt><dd>{formatCredits(claim.credits)}</dd></div>
             <div className="sm:col-span-2"><dt className="text-muted-foreground">Customer receipt reference</dt><dd><code className="break-all">{claim.payerReference}</code></dd></div>
           </dl>
           <Notice variant="warning">The customer reference is not evidence of settlement. Check the merchant transaction and customer independently before approving.</Notice>
@@ -124,7 +124,7 @@ function Claims({ boundary }: { boundary: SessionBoundary }) {
 export function OwnerPayments({session, error, checking, boundary}: VerifiedPortal) {
   return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
-      <PageHeader title="Payment approvals" description="Verify incoming merchant payments before adding customer credits." />
+      <PageHeader title="Payment approvals" description="Verify incoming merchant payments before adding customer tokens." />
       {error && <Notice variant="error">{error}</Notice>}
       <Claims boundary={boundary} />
     </div>

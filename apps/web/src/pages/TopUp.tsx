@@ -131,27 +131,28 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
     { key: 'date', header: 'Date', cell: item => <time title={formatDateTitle(item.createdAt)}>{formatDate(item.createdAt)}</time> },
     { key: 'id', header: 'Order ID', cell: item => <code title={item.id}>{truncateMiddle(item.id, 20)}</code> },
     { key: 'amount', header: 'Amount', align: 'right', cell: item => formatIdr(item.amountIdr) },
-    { key: 'credits', header: 'Credits', align: 'right', cell: item => formatCredits(item.credits) },
+    { key: 'credits', header: 'Tokens', align: 'right', cell: item => formatCredits(item.credits) },
     { key: 'status', header: 'Status', cell: item => <StatusBadge status={item.status} /> },
     { key: 'action', header: 'Action', cell: item => <Button variant="ghost" className="md:-ml-4" onClick={() => void open(item.id)}>Open payment</Button> },
   ];
   const showQr = order?.status === 'pending' && !!order.qrisPayload && Date.parse(order.expiresAt) > now;
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <section className="min-w-0 space-y-6">
-      <PageHeader title="Top up" description="Add credits to your account." />
-      <BalanceStat balance={balance} />
+      <PageHeader title="Top up" description="Buy tokens for API calls." />
+      <BalanceStat balance={balance} /><p className="text-sm text-muted-foreground">Standard models use 1 token per token processed. Some models cost more.</p>
       {(sessionError || error) && <Notice variant="error">{sessionError || error}</Notice>}
       {options && <Card className="space-y-4 p-5">
         <div className="flex flex-wrap gap-2">{options.presetAmountsIdr.map(value => <Button key={value} variant={valid && numeric === value ? "primary" : "outline"} aria-pressed={valid && numeric === value} onClick={() => changeAmount(String(value), true)}>{formatIdr(value)}</Button>)}</div>
         <div className="w-full max-w-xs"><Field label="Amount (IDR)" inputMode="numeric" value={amount} onChange={event => changeAmount(event.target.value, false)} hint={`${formatIdr(options.minAmountIdr)} – ${formatIdr(options.maxAmountIdr)}`} error={fieldError} /></div>
-        {valid && quote && quote.amountIdr === numeric && <p>You get {formatCredits(quote.credits)} credits</p>}
+        {options.tokensRate && <p className="text-sm text-muted-foreground">{formatIdr(options.tokensRate.idrPerMillionTokens)} per 1M tokens</p>}
+        {valid && quote && quote.amountIdr === numeric && <p>You get {formatCredits(quote.credits)} tokens</p>}
         <Button disabled={!valid || (!consumed && (!quote || quote.amountIdr !== numeric)) || creating} onClick={() => void pay()}>{valid ? `Pay ${formatIdr(numeric)}` : 'Choose an amount'}</Button>
       </Card>}
       {order && <Card className="space-y-4 p-5" data-order-id={order.id} data-order-status={order.status}>
         <h2 className="text-xl font-bold">Payment</h2>
         <div className="grid gap-6 md:grid-cols-2"><div className="space-y-4"><StatusBadge status={order.status} />
         <p className="sr-only">Payment {order.id}: {order.status}</p>
-        <p>{formatIdr(order.amountIdr)} · {formatCredits(order.credits)} credits</p>
+        <p>{formatIdr(order.amountIdr)} · {formatCredits(order.credits)} tokens</p>
         {showQr && <div className="w-fit max-w-full rounded-md bg-white p-2"><QRCodeSVG className="h-auto max-w-full" value={order.qrisPayload!} marginSize={4} size={256} title="Scan to pay with QRIS" /></div>}
         {order.status === 'pending' && <p>Expires in <Countdown until={order.expiresAt} /></p>}
         </div><div className="space-y-4">
@@ -159,8 +160,8 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
           {order.status === 'pending' && Date.parse(order.expiresAt) > now && <><ol className="list-decimal space-y-1 pl-5"><li>Scan the QR in ShopeePay.</li><li>Pay exactly {formatIdr(order.amountIdr)}.</li><li>Enter the transaction reference from your ShopeePay receipt.</li></ol>
             <form className="space-y-3" onSubmit={claim}><Field label="ShopeePay receipt transaction reference" value={reference} onChange={event => setReference(event.target.value)} autoComplete="off" /><Button disabled={claiming || !reference.trim()}>Submit receipt reference</Button></form></>}
           {order.status === 'pending' && !showQr && Date.parse(order.expiresAt) <= now && <p role="status">This payment may have expired. Refresh before submitting a receipt reference.</p>}
-          {order.status === 'claimed' && <Notice variant="success">Receipt reference submitted. We will add the credits after we confirm the payment. This order remains pending until then.</Notice>}
-          {order.status === 'paid' && <p role="status">Payment approved. Your credits are available.</p>}
+          {order.status === 'claimed' && <Notice variant="success">Receipt reference submitted. We will add the tokens after we confirm the payment. This order remains pending until then.</Notice>}
+          {order.status === 'paid' && <p role="status">Payment approved. Your tokens are available.</p>}
           {order.status === 'expired' && <p role="status">This payment expired. Create a new payment to try again.</p>}
         </div>}
         <Button variant="secondary" onClick={() => void refresh()}>Refresh payment</Button>

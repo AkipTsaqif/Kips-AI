@@ -73,7 +73,7 @@ export function Auth({ onLogin }: { onLogin: () => void }) {
   }
 
   const heading = mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : mode === 'forgot' ? 'Reset password' : 'Choose a new password';
-  const description = mode === 'login' ? 'Sign in to manage your credits, keys and API usage.' : mode === 'register' ? 'Create an account to start using the API.' : 'Recover access to your account.';
+  const description = mode === 'login' ? 'Sign in to manage your tokens, keys and API usage.' : mode === 'register' ? 'Create an account to start using the API.' : 'Recover access to your account.';
 
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-4">

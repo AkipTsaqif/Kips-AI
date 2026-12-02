@@ -175,14 +175,14 @@ test('overview shows balance, recent calls and navigates without a new document'
   });
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto('/');
-  await expect(page.getByText('Available credits: 123,456.5')).toBeVisible();
+  await expect(page.getByText('Available tokens: 123,456.5')).toBeVisible();
   await expect(page.getByTestId('recent-call-r0').filter({ visible: true })).toContainText('Unavailable');
   await expect(page.getByTestId('recent-call-r5')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const before = checks, balanceReads = reads;
   await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => checks).toBeGreaterThan(before);
-  await expect(page.getByText('Available credits: 123,456.5')).toBeVisible();
+  await expect(page.getByText('Available tokens: 123,456.5')).toBeVisible();
   expect(reads).toBe(balanceReads);
   await page.getByRole('link', { name: 'Top up', exact: true }).filter({ visible: true }).last().click();
   await expect(page).toHaveURL(/\/top-up$/);
@@ -198,7 +198,7 @@ for (const [status, offset, visible] of [['pending', 60000, true], ['pending', -
       return route.fulfill({ json: path === '/api/balance' ? { availableCredits: '1' } : { items: [], nextCursor: null } });
     });
     await page.goto('/');
-    await expect(page.getByText('Available credits: 1')).toBeVisible();
+    await expect(page.getByText('Available tokens: 1')).toBeVisible();
     if (visible) await expect(page.getByRole('link', { name: 'Continue payment' })).toBeVisible();
     else await expect(page.getByRole('link', { name: 'Continue payment' })).toHaveCount(0);
   });
@@ -223,10 +223,10 @@ test('overview discards a late balance after account switch', async ({ page }) =
   await firstStarted;
   account = 'b';
   await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('Available credits: 12')).toBeVisible();
+  await expect(page.getByText('Available tokens: 12')).toBeVisible();
   release();
-  await expect(page.getByText('Available credits: 999')).toHaveCount(0);
-  await expect(page.getByText('Available credits: 12')).toBeVisible();
+  await expect(page.getByText('Available tokens: 999')).toHaveCount(0);
+  await expect(page.getByText('Available tokens: 12')).toBeVisible();
 });
 
 test('dark overview feedback has dark backgrounds and readable status text', async ({ page }) => {

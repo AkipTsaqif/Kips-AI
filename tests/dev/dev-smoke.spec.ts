@@ -10,8 +10,8 @@ test('owner routes finish loading in StrictMode', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Your workspace' })).toBeVisible({ timeout: 5000 });
 
   const routes = [
-    { path: '/', heading: 'Your workspace', content: /Available credits:\s*[\d,]+/ },
-    { path: '/top-up', heading: 'Top up', content: /Available credits:\s*[\d,]+/ },
+    { path: '/', heading: 'Your workspace', content: /Available tokens:\s*[\d,]+/ },
+    { path: '/top-up', heading: 'Top up', content: /Available tokens:\s*[\d,]+/ },
     { path: '/keys', heading: 'API keys', content: /No API keys|Create a key to access the API/ },
     { path: '/usage', heading: 'Call history', content: /No calls yet/ },
     { path: '/owner/payments', heading: 'Payment approvals', content: /Queue is clear|Order ID/ },
