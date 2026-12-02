@@ -189,5 +189,5 @@ test('production CSS contains used Tailwind utility', async () => {
   await build({ configFile: 'apps/web/vite.config.ts', logLevel: 'silent' });
   const files = await readdir('dist/web/assets');
   const css = await Promise.all(files.filter((file) => file.endsWith('.css')).map((file) => readFile(`dist/web/assets/${file}`, 'utf8')));
-  assert.ok(css.some((content) => content.includes('.p-8{')));
+  assert.ok(css.some((content) => content.includes('.flex-wrap{')));
 });

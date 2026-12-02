@@ -9,7 +9,7 @@ export const test = base.extend<{}, { portalURL: string }>({
     const root = new URL('../../dist/web/', import.meta.url);
     const assets = new Map<string, { bytes: Buffer; type: string }>();
     for (const name of await readdir(new URL('assets/', root))) {
-      assets.set('/assets/' + name, { bytes: await readFile(new URL('assets/' + name, root)), type: name.endsWith('.js') ? 'text/javascript' : 'text/css' });
+      assets.set('/assets/' + name, { bytes: await readFile(new URL('assets/' + name, root)), type: name.endsWith('.woff2') ? 'font/woff2' : name.endsWith('.woff') ? 'font/woff' : name.endsWith('.js') ? 'text/javascript' : 'text/css' });
     }
     const html = await readFile(new URL('index.html', root));
     const server = createServer((req, res) => {

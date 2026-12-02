@@ -306,7 +306,7 @@ async function serveAsset(root: string, path: string, response: ServerResponse) 
   if (!file || !normalize(file).startsWith(normalize(root))) { response.writeHead(404); response.end(); return; }
   try {
     const content = await readFile(file);
-    const type = file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8';
+    const type = file.endsWith('.woff2') ? 'font/woff2' : file.endsWith('.woff') ? 'font/woff' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8';
     response.writeHead(200, { 'content-type': type });
     response.end(content);
   } catch {

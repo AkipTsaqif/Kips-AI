@@ -70,9 +70,9 @@ export async function startLocalPortal(options: LocalOptions) {
     });
     for (const path of ['/','/owner/pricing','/owner/payments','/reset']) app.get(path, (_r,reply) => reply.type('text/html; charset=utf-8').send(html));
     for (const name of assets) {
-      if (!/^[\w.-]+\.(js|css)$/.test(name)) continue;
+      if (!/^[\w.-]+\.(js|css|woff2?)$/.test(name)) continue;
       const bytes = await readFile(new URL(`assets/${name}`,web));
-      app.get(`/assets/${name}`, (_r,reply) => reply.type(name.endsWith('.js')?'application/javascript':'text/css').send(bytes));
+      app.get(`/assets/${name}`, (_r,reply) => reply.type(name.endsWith('.woff2')?'font/woff2':name.endsWith('.woff')?'font/woff':name.endsWith('.js')?'application/javascript':'text/css').send(bytes));
     }
     await app.listen({host,port});
     const server = app;
