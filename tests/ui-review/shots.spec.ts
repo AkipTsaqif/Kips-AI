@@ -64,5 +64,8 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.route('**/api/auth/get-session', (r: any) => r.fulfill({ json: null }));
     await page.goto('/'); await page.waitForTimeout(500);
     await page.screenshot({ path: `${out}/${name}-auth.png`, fullPage: true });
+    await page.goto('/reset?token=synthetic-token');
+    await page.getByRole('heading', { name: 'Choose a new password' }).waitFor();
+    await page.screenshot({ path: `${out}/${name}-reset.png`, fullPage: true });
   });
 }

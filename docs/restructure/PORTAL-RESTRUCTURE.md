@@ -1,9 +1,97 @@
-# Kips AI portal UI/UX restructure — paused handoff (2026-12-02)
+# Kips AI portal UI/UX restructure (2026-12-02)
 
-**Status: paused before the UI rewrite. No portal UI code has changed yet.**
+**Status: Restructure implemented on branch restructure/portal-ui (not merged, not deployed).**
 Branch `restructure/portal-ui` was cut from `integration/local-portal` at `1357f34`
 ("fix(portal): show workspace navigation only after sign-in"). Nothing is deployed or merged.
 The user approved a **full restructure**, not a bug-only pass.
+
+---
+
+## Implementation status (2026-12-02)
+
+The sections below this update record the original handoff and its historical state. Their
+proposals, open decisions, and verification notes do not describe the current status.
+
+### Decisions
+
+- Use the shadcn toolchain: `class-variance-authority` (cva), `clsx`, `tailwind-merge`,
+  `radix-ui`, and `tw-animate-css`.
+- Format IDR as `Rp 50,000`. Keep a separate Overview at `/`.
+- Use one-step `Pay Rp X`. The server still supplies a quote first.
+
+### Implementation commits
+
+| Commit | Purpose |
+|---|---|
+| `add442a` | Add shadcn kit, formatters and shared route list. |
+| `52f3f6c` | Add account and pricing API with guarded session hooks. |
+| `539a03f` | Rebuild workspace shell with owner-aware navigation and mobile sheet. |
+| `dc2bb8f` | Rebuild auth screen with visible links and verification-only resend. |
+| `04e955d` | Move API keys to a dedicated page with table and revoke confirmation. |
+| `5a559bf` | Move call history to a usage page with a compact responsive table. |
+| `7fb0f1f` | Add one-step top-up with Rp formatting and ShopeePay steps. |
+| `3f02fcc` | Add overview and dark-mode feedback colours. |
+| `43dcceb` | Rebuild owner pages and revalidate softly on 401. |
+
+### Recovery map
+
+| Path | Purpose |
+|---|---|
+| `apps/web/src/ui/`, `hooks/`, `lib/` | Shared components, guarded hooks and utilities. |
+| `apps/web/src/pages/` | Auth, Overview, Top up, Keys, Usage and owner pages. |
+| `apps/web/src/Workspace.tsx` | Workspace shell and navigation; no separate shell directory. |
+| `apps/web/src/routes.ts`, `format.ts`, `globals.css` | Shared routes, formatting and global styles. |
+| `apps/web/src/styles.css`, `legacy.css`, `CustomerPortal.tsx` | Deleted legacy files. |
+| `docs/restructure/baseline/` | Before screenshots. |
+| `docs/restructure/after/` | Desktop and mobile after screenshots. |
+
+### Session and test contracts
+
+A private API 401 now starts soft session revalidation instead of immediately discarding the
+workspace. Private content stays mounted but hidden and inert while the session is checked.
+This preserves drafts when the same session is still valid and prevents stale private content
+from showing. A changed or expired session still invalidates it. The server uses 401 for a
+missing or unverified session and 403 for a forbidden owner or origin request. A 403 does not
+trigger session revalidation.
+
+Tests navigate to the route for each page. Presets use `Rp` names; the payment button says
+`Pay Rp X` or `Choose an amount`. Orders expose `data-order-id` and an `sr-only` summary.
+Usage rows use `call-<id>` and `data-cell`; keys use `key-<id>`; payments use `payment-<id>`.
+Pricing uses table rows. Owner-only navigation tests mock `/api/account`. Customer ShopeePay
+copy explains the steps and that a submitted reference is not settlement.
+
+### Verification results
+
+These results are from the restructure verification; the screenshot run and typecheck are also
+run in the documentation task.
+
+| Check | Result |
+|---|---|
+| Typecheck | ✓ |
+| Build | ✓ |
+| `test:portal:client` | 16/16 |
+| `test:portal:browser` | 58/58; 174/174 with `--repeat-each 3` |
+| `test:portal:integrated` | 1/1 |
+| `test:browser:pricing` | 1/1 |
+| `test:identity` | 5/5 |
+| `test:contract` | ✓ |
+| `test:billing` | ✓ |
+| `test:gateway` | ✓ |
+| `test:customer-flow` | ✓ |
+| `test:reconciliation` | 3/3 |
+| `test:manual` | ✓ |
+| `test:payments` | FAIL 6/7; pre-existing on baseline `5e2ae17`. |
+
+The `tests/payments/payments.test.ts` test “overflow protects held funds…” fails with
+`column "outcome" of relation "billing_reservation" does not exist`. Migration
+`db/migrations/003_gateway.sql` adds that column; the payments DB setup apparently does not
+apply it. This failure predates the restructure and remains open.
+
+### Open items and environment
+
+- Fix the pre-existing payments test setup separately. Copy-icon and minor polish are optional.
+- This workstation runs Linux and has Docker. Section 8's historical Windows-only PostgreSQL
+  notes are not required here. Run `npm ci` after checkout.
 
 ---
 
