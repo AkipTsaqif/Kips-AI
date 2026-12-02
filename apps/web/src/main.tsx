@@ -10,7 +10,7 @@ import './legacy.css';
 import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
 import { usePortalSession } from './usePortalSession.js';
-import { CustomerPortal } from './pages/CustomerPortal.js';
+import { Overview } from './pages/Overview.js';
 import { Usage } from './pages/Usage.js';
 import { Keys } from './pages/Keys.js';
 import { TopUp } from './pages/TopUp.js';
@@ -50,7 +50,7 @@ function App() {
   return <div onClick={navigate}><Workspace key={account.session.user.id} path={path} {...account}>
     {path === '/owner/pricing' ? <OwnerPricing />
       : path === '/owner/payments' ? <OwnerPayments {...account} />
-      : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : <CustomerPortal {...account} />}
+      : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : <Overview {...account} />}
   </Workspace></div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

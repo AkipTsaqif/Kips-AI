@@ -28,7 +28,7 @@ export function CopyButton({ value, label = 'Copy', iconOnly = false }: { value:
   }
 
   return (
-    <Button data-slot="copy-button" type="button" variant="outline" size={iconOnly ? "icon" : "md"} className={iconOnly ? "shrink-0" : undefined} aria-label={iconOnly ? label : copied ? 'Copied' : label} onClick={copy}>
+    <Button data-slot="copy-button" type="button" variant="outline" size={iconOnly ? "icon" : "md"} className={iconOnly ? "size-8 shrink-0 [&_svg]:size-3.5" : undefined} aria-label={iconOnly ? label : copied ? 'Copied' : label} onClick={copy}>
       <Copy aria-hidden="true" />
       {!iconOnly && (copied ? 'Copied' : label)}
     </Button>

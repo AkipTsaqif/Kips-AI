@@ -243,7 +243,7 @@ async function setupFixture() {
 async function navigate(page: Page, linkName: string) {
   const menu = page.getByRole('button', { name: 'Open navigation' });
   if (await menu.isVisible()) await menu.click();
-  await page.getByRole('link', { name: linkName, exact: true }).click();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: linkName, exact: true }).click();
   await expect(page.getByRole('heading', { name: linkName === 'Overview' ? 'Your workspace' : linkName === 'Usage' ? 'Call history' : linkName, exact: true })).toBeVisible();
 }
 

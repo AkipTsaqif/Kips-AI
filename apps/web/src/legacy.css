@@ -41,31 +41,6 @@
   padding: 20px;
 }
 
-.metric {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--workspace-subtle);
-}
-
-.metric__label {
-  color: var(--muted-foreground);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.metric__value {
-  font-family: 'PT Sans Narrow', 'Arial Narrow', sans-serif;
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.1;
-}
-
 .shell {
   display: flex;
   width: min(100%, 1120px);
@@ -134,22 +109,13 @@
   gap: 12px;
 }
 
-.legacy-content .record,
-.legacy-content .payment-order {
+.legacy-content .record {
   margin: 0;
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--workspace-subtle);
   list-style: none;
-}
-
-.customer-workspace .record dl:not([data-slot]) {
-  display: grid;
-  grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.3fr);
-  gap: 5px 16px;
-  margin: 12px 0 0;
-  font-size: 14px;
 }
 
 .legacy-content .record dt:not([data-slot]) {
@@ -176,22 +142,6 @@
   min-width: 0;
 }
 
-.manual-payment {
-  display: grid;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 16px;
-  border: 1px solid #eab308;
-  border-radius: 6px;
-  background: color-mix(in srgb, #fef3c7 78%, var(--workspace-raised));
-  color: #422006;
-}
-
-.manual-payment p:not([data-slot]),
-.manual-payment h3:not([data-slot]) {
-  color: #422006;
-}
-
 .notice {
   margin: 0;
   padding: 12px;
@@ -209,18 +159,12 @@
   color: #422006;
 }
 
-:root[data-theme='dark'] .manual-payment,
-:root.dark .manual-payment,
 :root[data-theme='dark'] .notice-warning,
 :root.dark .notice-warning {
   border-color: #854d0e;
   background: color-mix(in srgb, #422006 65%, var(--workspace-raised));
 }
 
-:root[data-theme='dark'] .manual-payment p:not([data-slot]),
-:root.dark .manual-payment p:not([data-slot]),
-:root[data-theme='dark'] .manual-payment h3:not([data-slot]),
-:root.dark .manual-payment h3:not([data-slot]),
 :root[data-theme='dark'] .notice-warning,
 :root.dark .notice-warning,
 :root[data-theme='dark'] .notice-warning strong:not([data-slot]),
@@ -294,36 +238,5 @@
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 20%, transparent);
   outline: none;
-}
-
-/* Auth is deliberately quieter than the operational cards, but still feels like the same tool. */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/* QR codes are content, never a tinted UI surface. */
-.manual-payment svg:not([data-slot])[role='img'],
-.payment-order > svg:not([data-slot])[role='img'] {
-  display: block;
-  width: min(256px, 100%);
-  height: auto;
-  max-width: 256px;
-  padding: 8px;
-  border-radius: 4px;
-  background: #ffffff;
-  shape-rendering: crispEdges;
 }
 

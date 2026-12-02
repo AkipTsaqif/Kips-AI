@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BalanceStat } from '../ui/balance-stat.js';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, type Order, type Page } from '../api.js';
 import { formatCredits, formatDate, formatDateTitle, formatIdr, truncateMiddle } from '../format.js';
@@ -138,7 +139,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <section className="min-w-0 space-y-6">
       <PageHeader title="Top up" description="Add credits to your account." />
-      <p><span className="text-sm text-muted-foreground">Available credits: </span><span className="text-2xl font-bold">{balance === undefined ? 'Unavailable' : formatCredits(balance)}</span></p>
+      <BalanceStat balance={balance} />
       {(sessionError || error) && <Notice variant="error">{sessionError || error}</Notice>}
       {options && <Card className="space-y-4 p-5">
         <div className="flex flex-wrap gap-2">{options.presetAmountsIdr.map(value => <Button key={value} variant={valid && numeric === value ? "primary" : "outline"} aria-pressed={valid && numeric === value} onClick={() => changeAmount(String(value), true)}>{formatIdr(value)}</Button>)}</div>
