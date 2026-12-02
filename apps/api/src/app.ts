@@ -142,6 +142,16 @@ export function createApp(options: CreateAppOptions) {
   async function requireReadOrigin(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
     if (request.headers.origin !== undefined && request.headers.origin !== baseURL) return reply.code(403).send({ error: 'Invalid origin' });
   }
+  // Tells the portal which navigation to show. Owner routes still enforce access on the server.
+  app.get('/api/account', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async request => {
+    const current = (await session(request))!;
+    return {
+      id: current.user.id,
+      email: current.user.email,
+      isOwner: Boolean(options.ownerAccountId) && current.user.id === options.ownerAccountId,
+      models: [...activeModelIds],
+    };
+  });
   app.get('/api/balance', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async request => {
     const current = (await session(request))!;
     const result = await database.query('SELECT credits FROM customer_balance WHERE user_id = $1', [current.user.id]);

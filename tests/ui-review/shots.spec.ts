@@ -1,0 +1,59 @@
+import { test } from '../portal/fixture.js';
+
+const session = { user: { id: 'a', email: 'demo@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } };
+const out = process.env.UI_REVIEW_OUT ?? 'docs/restructure/baseline';
+const now = Date.now();
+const iso = (m: number) => new Date(now + m * 60000).toISOString();
+const orders = [
+  { id: 'ord_01JABCDEF123456', status: 'claimed', amountIdr: 50000, credits: '50000', createdAt: iso(-30), expiresAt: iso(30), manualReview: true },
+  { id: 'ord_01JABCDEF999999', status: 'paid', amountIdr: 100000, credits: '100000', createdAt: iso(-3000), expiresAt: iso(-2900), manualReview: true },
+  { id: 'ord_01JABCDEF777777', status: 'expired', amountIdr: 25000, credits: '25000', createdAt: iso(-9000), expiresAt: iso(-8900), manualReview: true },
+];
+const pending = { id: 'ord_01JNEW', status: 'pending', amountIdr: 50000, credits: '50000', createdAt: iso(0), expiresAt: iso(15), manualReview: true, qrisPayload: '00020101021226670016COM.NOBUBANK.WWW01189360050300000898240214KIPS5204481253033605802ID5909KIPS AI6007JAKARTA6304ABCD' };
+const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', status: i === 2 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
+
+async function mock(page: any) {
+  await page.route('**/api/**', (r: any) => {
+    const url = new URL(r.request().url()); const p = url.pathname;
+    if (p === '/api/auth/get-session') return r.fulfill({ json: session });
+    if (p === '/api/balance') return r.fulfill({ json: { availableCredits: '123456' } });
+    if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000] } });
+    if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
+    if (/\/api\/payments\/orders?\/[^/]+$/.test(p) || /orders\/ord_/.test(p)) return r.fulfill({ json: pending });
+    if (p.includes('orders') && r.request().method() === 'POST') return r.fulfill({ json: pending });
+    if (p.includes('orders')) return r.fulfill({ json: { items: orders, nextCursor: 'x' } });
+    if (p === '/api/keys') return r.fulfill({ json: [{ id: 'key_01JA1', created_at: iso(-500), revoked_at: null }, { id: 'key_01JA0', created_at: iso(-9000), revoked_at: iso(-600) }] });
+    if (p.includes('calls')) return r.fulfill({ json: { items: calls, nextCursor: 'y' } });
+    if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', effectiveAt: iso(-9000) }] });
+    if (p.includes('owner') && p.includes('claims')) return r.fulfill({ json: { items: [{ orderId: 'ord_01JABCDEF123456', userId: 'usr_9f8e7d6c5b4a', claimedAt: iso(-5), amountIdr: 50000, credits: '50000', payerReference: '1234567890SHOPEE' }], nextCursor: null } });
+    return r.fulfill({ json: { items: [], nextCursor: null } });
+  });
+}
+
+for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as const) {
+  test(`shots ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await mock(page);
+    await page.goto('/');
+    await page.getByText('123456', { exact: true }).waitFor();
+    await page.screenshot({ path: `${out}/${name}-customer.png`, fullPage: true });
+    await page.getByLabel('Amount (IDR)').fill('50000');
+    await page.getByRole('button', { name: 'Get quote' }).click();
+    await page.getByRole('button', { name: 'Create payment' }).click().catch(() => {});
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${out}/${name}-customer-order.png`, fullPage: true });
+    await page.goto('/owner/payments'); await page.waitForTimeout(600);
+    await page.screenshot({ path: `${out}/${name}-owner-payments.png`, fullPage: true });
+    await page.goto('/owner/pricing'); await page.waitForTimeout(600);
+    await page.screenshot({ path: `${out}/${name}-owner-pricing.png`, fullPage: true });
+    await page.evaluate(() => localStorage.setItem('kips-ai-theme', 'dark'));
+    await page.goto('/'); await page.waitForTimeout(600);
+    await page.screenshot({ path: `${out}/${name}-customer-dark.png`, fullPage: true });
+  });
+  test(`auth ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.route('**/api/auth/get-session', (r: any) => r.fulfill({ json: null }));
+    await page.goto('/'); await page.waitForTimeout(500);
+    await page.screenshot({ path: `${out}/${name}-auth.png`, fullPage: true });
+  });
+}

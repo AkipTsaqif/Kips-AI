@@ -31,6 +31,10 @@ test('verification, reset, session keys, isolation and revocation', async () => 
   const ownerApp = (await import('../../apps/api/src/app.js')).createApp({ auth: f.auth, database: f.database, baseURL: 'http://127.0.0.1:3000', ownerAccountId: ownerId });
   const ownerRoot = await ownerApp.listen({ host: '127.0.0.1', port: 0 });
   try {
+    assert.equal((await fetch(`${ownerRoot}/api/account`)).status, 401);
+    assert.deepEqual(await (await fetch(`${ownerRoot}/api/account`, { headers: { cookie: alice } })).json(), { id: ownerId, email: 'alice@example.test', isOwner: true, models: ['fixture-enabled'] });
+    assert.equal((await (await fetch(`${ownerRoot}/api/account`, { headers: { cookie: bob } })).json() as { isOwner: boolean }).isOwner, false);
+    assert.equal((await fetch(`${ownerRoot}/api/account`, { headers: { cookie: bob, origin: 'http://evil.test' } })).status, 403);
     assert.equal((await fetch(`${ownerRoot}/api/owner/prices`)).status, 401);
     assert.equal((await fetch(`${ownerRoot}/api/owner/prices`, { headers: { cookie: bob } })).status, 403);
     const priceBody = JSON.stringify({ model: 'fixture-enabled', multiplier: '1.25' });

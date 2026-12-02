@@ -1,0 +1,264 @@
+# Kips AI portal UI/UX restructure — paused handoff (2026-12-02)
+
+**Status: paused before the UI rewrite. No portal UI code has changed yet.**
+Branch `restructure/portal-ui` was cut from `integration/local-portal` at `1357f34`
+("fix(portal): show workspace navigation only after sign-in"). Nothing is deployed or merged.
+The user approved a **full restructure**, not a bug-only pass.
+
+---
+
+## 1. What happened
+
+1. The user asked for a review of the portal because its UI/UX was very poor.
+2. The portal was built (`npm run build`). A Playwright screenshot harness was run against the
+   built bundle with synthetic mocked API data on an OS-assigned loopback port (no real server,
+   no database, no payments). Captures: auth, customer, customer with an open QR order,
+   owner payments, owner pricing, and customer in dark mode, at 1440×900 and 390×844.
+   The baseline images are in `docs/restructure/baseline/`.
+3. A review was delivered (section 3). The user chose "full restructure".
+4. Prep work done before the pause:
+   - A read-only subagent made an inventory of every UI contract that the browser tests depend
+     on (section 6).
+   - The backend was given `GET /api/account`, so that the UI can decide whether to show owner
+     navigation (section 2).
+   - The screenshot harness moved to `tests/ui-review/` so that later runs can produce
+     before/after comparisons.
+
+## 2. Changes in this commit
+
+| File | Change |
+|---|---|
+| `apps/api/src/app.ts` | New `GET /api/account` with `requireReadOrigin` and `requireVerifiedSession`. Returns `{ id, email, isOwner, models }`. `isOwner` is true only when `ownerAccountId` is set and equals the session user. `models` is the list of enabled model IDs (fixture: `['fixture-enabled']`; OmniRoute: the configured model). **This endpoint only controls navigation.** Owner routes still enforce `requireOwner` on the server. |
+| `tests/identity/identity.test.ts` | Asserts: 401 without a session; the owner gets `isOwner: true` and `models: ['fixture-enabled']`; a non-owner gets `isOwner: false`; a foreign `Origin` gets 403. **Not run yet** (needs a disposable PostgreSQL database; see section 8). |
+| `tests/ui-review/shots.spec.ts`, `tests/ui-review/playwright.config.ts` | Screenshot harness. It uses `tests/portal/fixture.ts`, so the built bundle is served on port 0 and closed through its retained handle. Output folder: `UI_REVIEW_OUT` (default `docs/restructure/baseline`). The suite's `testMatch` does not include it, so it is not part of the portal suite. |
+| `docs/restructure/baseline/*.png` | Twelve baseline screenshots of the old UI. |
+| `DESIGN.md` | The user's "Jakarta" design language, the source of truth for the redesign. It was untracked; it is committed now so that the branch is self-contained. |
+
+Verified: `npx tsc --noEmit` passes. `npm run build` passes. The harness passes 4/4 when
+`UI_REVIEW_OUT` points to a scratch folder.
+
+## 3. Review findings (the reasons for the restructure)
+
+### 3.1 Functional bugs
+
+1. **Invisible sign-in links.** "Create account" and "Forgot password" have computed colour
+   `rgb(250,250,250)` on a `rgb(255,255,255)` card. The cause is that the `.auth-card nav button`
+   rule makes the background transparent but keeps the primary-button foreground colour.
+   (`apps/web/src/styles.css` ~L1245–1247.)
+2. **Owner navigation shows for every customer.** In `Workspace.tsx` the `navigation` array is
+   static. The client has no owner flag. Non-owners click the links and get an error screen.
+   The server does block them correctly (401/403).
+3. **Owner pricing leftovers.** A stray `—` follows each version
+   (`{price.model}: {price.multiplier} —` in `OwnerPricing.tsx`). The model is hard-coded
+   (`const MODEL = 'fixture-enabled'`), so with OmniRoute the save fails with "Unsupported model".
+   An empty `role=status` paragraph leaves a gap. The page uses raw `fetch` instead of `api.ts`
+   and does not go through the session boundary.
+4. **The raw route path shows in the top bar** (`.workspace__route-path`).
+5. **Dark mode inverts primary buttons to solid white.** `DESIGN.md` §1.5 says that dark mode
+   darkens and does not invert.
+
+### 3.2 UX problems
+
+- **Every button is the same black primary slab.** Sign in, Google, "Resend verification
+  email", the amount presets, Open payment, Revoke, Load more and Refresh all look alike. There
+  is no hierarchy, and destructive actions (Revoke) look like primary actions.
+- **Lists are written as dotted sentences.** Payment history and keys render as
+  `date · id · status · amount · credits [button]`, and the button wraps. Status is plain text,
+  not a badge. Long IDs dominate.
+- **Call history uses about 230 px per call** (a six-row `dl` per record). It should be a table.
+- **Number formatting is inconsistent:** `50,000 IDR` next to `50000 credits`, and the balance
+  shows as `123456`.
+- **The top-up flow has too many steps:** preset → Get quote → Create payment. The QR sits
+  inside an amber warning box that contains a second warning. The customer-facing text uses
+  owner/settlement language ("payer-submitted reference, not evidence that settlement has been
+  verified").
+- **Headers and account actions differ per page.** Sign out and Link Google sit in a misaligned
+  header card on the customer page. The owner pages repeat Sign out in another style.
+- **Chrome noise.** The brand appears four times. There are UPPERCASE overlines on every card
+  (WALLET, ACCESS, USAGE LEDGER, PUBLISH CONFIGURATION …).
+- **Sizing errors.** The amount input is about 100 px next to large preset buttons. The pricing
+  Save button is about 600 px wide. The theme toggle is a heavy dark pill.
+- **Mobile has two "open navigation" controls:** the top-bar menu button and the bottom-sheet
+  toggle.
+
+### 3.3 Root causes in the code
+
+- **Two styling systems are mixed.** The customer page and the shell use a hand-written
+  `styles.css` (1,258 lines, with leftover selectors such as `.shell:has(> h1 + h2)` for an
+  older login, "predates the hook"). The owner pages use inline Tailwind utility strings. There
+  are no shared components.
+- **`CustomerPortal.tsx` is unmaintainable.** Components are written on one line, with async
+  handlers inline in the JSX. Each change is risky, which is why the page was patched and never
+  redesigned.
+
+## 4. Target design
+
+Source of truth: root `DESIGN.md` ("Jakarta"). For a page-based CRUD app (§5 "Projects without
+a workspace"): neutral shadcn base for pages; deep-navy panel for navigation; PT Sans everywhere;
+PT Sans Narrow for IDs and codes in badges; compact density; Lucide icons; colour only for data
+and status; dark mode darkens and does not invert.
+
+### 4.1 Information architecture (proposed routes)
+
+| Route | Page | Contents |
+|---|---|---|
+| `/` | Overview | Balance (formatted), quick actions (Top up, Create key, Docs/base URL), last 5 calls, pending payment banner if one exists |
+| `/top-up` | Top up | Amount presets plus custom amount, then an inline quote, then QR card with countdown and amount, then receipt reference. Payment history table below |
+| `/keys` | API keys | Create key; one-time secret card with copy button; keys table (ID, created, status badge, Revoke as a destructive ghost button with confirmation) |
+| `/usage` | Usage | Calls table: time, model, status badge, input, output, multiplier, debit, request ID (copyable). Load more |
+| `/owner/payments` | Owner payments | **Owner only in navigation.** Claims queue as cards or table with the verification form |
+| `/owner/pricing` | Owner pricing | **Owner only.** Model selector from `/api/account.models`; current price; append-only history table |
+| `/reset` | Password reset | Unchanged behaviour |
+
+Account menu (email, Link Google, Sign out) and the theme toggle go in the sidebar footer
+(desktop) or the top bar (mobile). No page-level Sign out buttons.
+
+**The route list is duplicated in four places, and all must be updated:**
+`apps/web/src/main.tsx` (`routes` set and render switch), `scripts/local/portal.ts` (~L71
+HTML routes), `tests/portal/fixture.ts` (~L19), and `tests/e2e/portal-flow.test.ts` (~L303).
+Consider exporting one `PORTAL_ROUTES` constant.
+
+### 4.2 Component kit (new `apps/web/src/ui/`)
+
+Button (`primary | secondary | ghost | destructive | link`, sizes `sm | md`), Badge/StatusBadge
+(pending=amber, claimed=blue, paid/completed=green, expired/revoked=neutral,
+failed/interrupted=red; always text plus colour), Card, PageHeader (title + description +
+actions), DataTable (table on ≥768 px, stacked rows on mobile, no horizontal overflow), Field /
+Input / Label, Notice (info | warning | error), EmptyState, Spinner, CopyButton, Countdown,
+Money / Credits formatters.
+
+**Open decision:** add the shadcn toolchain (`class-variance-authority`, `clsx`,
+`tailwind-merge`, Radix primitives) or write small local primitives. Only Tailwind 4,
+`lucide-react` and `qrcode.react` are installed now.
+
+### 4.3 Styling
+
+Replace `styles.css` with a short `globals.css`: `@import 'tailwindcss'`, the dark variant
+(`&:where(.dark, .dark *)` — keep the explicit class so the theme toggle works), `@theme` tokens
+from DESIGN.md §2/§9 (`--color-panel`, `--color-panel-selected`, the neutral shadcn set,
+fonts), the base border override, and the skip link. Delete all page-specific CSS. Keep the
+inline theme bootstrap script in `index.html` (it prevents a flash).
+
+### 4.4 Formatting rules
+
+- IDR: one format everywhere, for example `Rp 50,000` (or keep `50,000 IDR`; **decide once**).
+  Note that preset button names are test contracts (`10,000 IDR`, `10 IDR`); see section 6.
+- Credits are **fixed-point strings with up to 6 decimals** (`formatUnits` in
+  `apps/api/src/billing/fixed.ts`) and can exceed `Number.MAX_SAFE_INTEGER`. **Do not convert
+  them with `Number()`.** Group the integer part of the string and keep the fraction.
+- Dates: compact relative and absolute (`Dec 2, 07:33`), with the full timestamp in `title`.
+- IDs: truncate in the middle, monospace or narrow font, with a copy button.
+
+## 5. Behaviour that must be preserved (cross-cutting invariants)
+
+These are why the code uses `sequence` refs, `busy` refs and `boundary.isCurrent()`
+everywhere. A rewrite into hooks must keep every one:
+
+- **Session boundary.** Each private resource belongs to the current account/session
+  generation (`usePortalSession().boundary`, `api.ts` `sessionGeneration`). Late responses from
+  an old account must never update keys, balance, payments, the selected order or its QR, usage,
+  or owner claims. `<Workspace key={user.id}>` remounts on account change.
+- **Expiry.** A null, malformed or past `expiresAt` means unauthenticated. A valid session
+  expires on a timer without needing focus.
+- **Revalidation.** focus, visibilitychange, the `portal:session-change` storage event and the
+  `portal:unauthorized` event trigger a check. While a same-account soft check is pending,
+  private content is `inert`, `aria-busy`, and `visibility:hidden`, **but stays mounted**, so
+  drafts survive and balance is not re-read.
+- **Guest.** While checking, show `role=status` containing `Checking session`. A signed-out
+  user gets no `.app-sidebar`, no `.mobile-menu-button` and no owner links. Email and password
+  values survive revalidation (the sign-in form stays mounted).
+- **SPA navigation.** One document. Use `pushState`/`popstate` and `aria-current="page"` on the
+  active link. OAuth keeps the full redirect.
+- **Single-flight actions.** Create key, Revoke, Create payment, claim and approve must not send
+  duplicate writes. The control is disabled while pending and can be retried after a failure.
+- **Latest response wins.** Quote, order, refresh and pagination are sequence-checked. A newer
+  amount, selection or account invalidates older responses.
+- **Opaque cursors** (`+/= &?`) are passed through unchanged. Pagination controls disappear on
+  account change.
+- **QR only** for a pending order with a payload and an unexpired browser-clock expiry. A
+  customer receipt reference never credits the balance; only owner approval does.
+- **Secrets.** A new key secret appears once and goes away on dismiss or account switch.
+  Revoked keys show `Revoked` and no Revoke button.
+- **Owner approval form** starts blank. It sends `{ transactionRef, amountIdr }` and removes
+  the claim after success.
+- **Unknown usage values** show `Unavailable`, never `0`.
+- **No horizontal overflow** at a width of 375 px.
+
+## 6. Test contracts that the redesign will break (update them deliberately)
+
+Suites: `tests/portal/*.spec.ts` (mocked, `npm run test:portal:browser`),
+`tests/browser/pricing.spec.ts` (real backend through `local-pricing`, Docker),
+`tests/e2e/portal-flow.test.ts` (real backend, browser to ledger).
+
+| Contract used today | Where | Notes for the rewrite |
+|---|---|---|
+| Heading `Your workspace` | workspace.spec | Becomes the Overview heading; update the test |
+| `section` filtered by heading `Balance and top-up`, `API keys`, `Call history` | e2e `section()` helper | Pages move to separate routes; tests must navigate (client-side link click) before using the section |
+| Text `/^Available credits: N$/` (one text node) | e2e, customer.spec | Keep one accessible text node, for example `<p>Available credits: <span>…</span></p>`, or change the regex. Formatting `10` → `10` is fine; grouping changes large values |
+| `/^Payment ([^:]+): pending/` — **e2e reads the order ID from this text** | e2e, customer.spec (`Payment pending-1:`, `Payment synthetic-order: pending`, `Payment old:`/`new:`) | Replace with a stable `data-order-id` plus a status badge, and update all tests; or keep a visually hidden summary line |
+| `li.record` and `dd` nth(0..5) for call fields | e2e, customer.spec | The table rewrite breaks these. Use `data-testid="call-<requestId>"` and cell labels, and update the tests |
+| `ul li code` for the key ID; `[role=status]` with `New key (shown once)` and `code` | e2e, key-actions | Keep the secret status region and `code`; the key ID cell can stay `code` |
+| Button names: `Create key`, `Revoke`, `Dismiss key`, `Get quote`, `Create payment`, `Refresh payment`, `Open payment`, `Load more calls`, `Load more payments`, `Submit receipt reference`, `Approve verified payment`, `Sign out`, `Sign in`, `Create account`, `Reset password`, `Save`, `Dark` (exact), presets `10,000 IDR` / `10 IDR` | many | If you fold "Get quote" + "Create payment" into one step, update the five customer specs and e2e |
+| Labels: `Email`, `Password`, `Name`, `Amount (IDR)`, `Multiplier`, `ShopeePay receipt transaction reference`, `Merchant transaction reference for <id>`, `Verified merchant amount for <id>` | many | Keep the labels; they are good accessible names |
+| `data-testid="claim-<orderId>"`, heading `Manual ShopeePay claims` | owner-payments, e2e | Keep |
+| Heading `ShopeePay manual review`; text `not evidence that settlement has been verified`, `remains pending`, `/^Receipt reference submitted/`; owner text `not evidence of settlement` | manual-shopeepay, e2e, owner-payments | Customer wording should be simpler; update the tests together with the copy. Keep the meaning: a claim is not settlement |
+| **Pricing: list item text `fixture-enabled: 7.125 —` (the test depends on the stray-dash bug)**, status `Price saved.`, `A verified owner session is required.`, `Could not save price. Check the multiplier and owner session.` | browser/pricing.spec | Fixing the dash breaks this test. Update it in the same change |
+| Link `Owner pricing` / `Owner payments`; `aria-current=page` | workspace.spec, customer.spec | **Owner links become owner-only.** These specs mock only `get-session`; they must also mock `/api/account` → `{ isOwner: true }`. Specs that return 404 for unknown paths will get `isOwner: false`, which is correct |
+| `.app-sidebar`, `.mobile-menu-button` absent for guests | workspace.spec | Keep these class names or change the test |
+| `svg[role="img"]` = QR | many | qrcode.react renders this with `title`; make sure no other `svg[role=img]` exists (Lucide icons must stay `aria-hidden`) |
+| `document.documentElement.scrollWidth <= innerWidth` at 375 px | customer.spec | The tables must not overflow |
+
+**New behaviour needs a fallback:** if `/api/account` fails, treat the user as a non-owner and
+do **not** block the customer UI. Sequence-guard it with the session boundary.
+
+## 7. Execution plan (resume here)
+
+1. Settle the open decisions (section 9).
+2. Build `apps/web/src/ui/` primitives and the new `globals.css`. Delete `styles.css`.
+3. Rebuild the shell: `Workspace.tsx` with owner-aware navigation from `/api/account`, an
+   account menu, one mobile navigation control, no raw path, and a lighter theme toggle.
+   Centralise `PORTAL_ROUTES`.
+4. Split `CustomerPortal.tsx` into `pages/Overview.tsx`, `pages/TopUp.tsx`, `pages/Keys.tsx`,
+   `pages/Usage.tsx` and `pages/Auth.tsx`. Move the sequencing into hooks (for example
+   `useGuardedAction`, `useLatest`, `usePaged`) that take `boundary`. Keep every invariant in
+   section 5.
+5. Rebuild the owner pages on the same kit. Move pricing to `api.ts`, the boundary, and a model
+   selector.
+6. Fix the auth screen: visible secondary links, Google as a secondary button, and "Resend
+   verification" as a link shown only after a sign-in fails with "not verified".
+7. Update the tests from section 6 deliberately, and add tests for owner-only navigation, the
+   `/api/account` fallback and the new routes.
+8. Run the full verification (section 8). Capture after-screenshots with
+   `UI_REVIEW_OUT=docs/restructure/after` and compare them with the baseline.
+
+The split into pages (step 4) matters most and is the most likely to break tests. Do it before
+any visual polish.
+
+## 8. Verification commands
+
+- `npx tsc --noEmit`
+- `npm run build`
+- `npm run test:portal:client`
+- `npm run test:portal:browser` (mocked Chromium; needs Playwright Chromium installed)
+- Identity, including the new `/api/account` assertions, and the real browser-to-ledger
+  `tests/e2e/portal-flow.test.ts`: there is no Docker on this workstation. Use a run-owned
+  disposable PostgreSQL 16 cluster (`C:/Program Files/PostgreSQL/16/bin`, `initdb` into
+  `mktemp -d`, random password, free loopback port, one fresh database per suite, stop only via
+  `pg_ctl -D <owned dir>`). See the project skill `verify-kips-local-postgres`.
+- Screenshots: `npm run build && UI_REVIEW_OUT=docs/restructure/after npx playwright test --config tests/ui-review/playwright.config.ts`
+
+## 9. Open decisions for the user
+
+1. Add the shadcn toolchain (cva / clsx / tailwind-merge / Radix), or use hand-written
+   primitives.
+2. IDR display format: `Rp 50,000` or `50,000 IDR`.
+3. Keep a separate Overview page, or make `/` go straight to Top up.
+4. Combine quote and order into one "Pay Rp X" step (the server still quotes first), or keep
+   two explicit steps.
+
+## 10. Safety rules (from AGENTS.md and past incidents)
+
+Never stop processes by name, command-line pattern or port (a past `taskkill /IM node.exe`
+killed Pi). Use port 0 and retained handles. Use fresh disposable databases and stop only a
+cluster this run created. Do not pay the synthetic demo QR. Selecting ShopeePay does not
+authorise live payments.
