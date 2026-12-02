@@ -151,7 +151,7 @@ test('does not reveal a late create response from the previous account', async (
 
   const lateCreate = page.waitForResponse(response => response.url().endsWith('/api/keys') && response.request().method() === 'POST');
   user = 'bob';
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await expect(page.getByText('bob-key', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText('alice-secret', { exact: true })).toHaveCount(0);

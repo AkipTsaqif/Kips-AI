@@ -5,6 +5,7 @@ export * from './card.js';
 export * from './page-header.js';
 export * from './data-table.js';
 export * from './field.js';
+export * from './select.js';
 export * from './notice.js';
 export * from './empty-state.js';
 export * from './spinner.js';

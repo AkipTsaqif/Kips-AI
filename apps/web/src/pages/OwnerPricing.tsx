@@ -3,7 +3,7 @@ import { api, type Price } from '../api.js';
 import { formatDate, formatDateTitle } from '../format.js';
 import { useAccount } from '../hooks/useAccount.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
-import { Button, Card, DataTable, Field, Notice, PageHeader, type DataTableColumn } from '../ui/index.js';
+import { Button, Card, DataTable, Field, Label, Notice, PageHeader, Select, type DataTableColumn } from '../ui/index.js';
 
 const columns: DataTableColumn<Price>[] = [
   { key: 'version', header: 'Version', mobileHeader: true, cell: price => price.version },
@@ -78,7 +78,7 @@ export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
       <Card className="space-y-4 p-5">
         <h2 className="text-xl font-bold">Set multiplier</h2>
         <form onSubmit={save} className="max-w-md space-y-4" aria-busy={savePending}>
-          <label className="block space-y-1 text-sm font-medium">Model<select className="block w-full rounded-md border border-border bg-background px-3 py-2" value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
+          <div data-slot="field" className="space-y-1"><Label htmlFor="pricing-model">Model</Label><Select id="pricing-model" value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item} value={item}>{item}</option>)}</Select></div>
           <Field label="Multiplier" value={multiplier} onChange={event => setMultiplier(event.target.value)} required inputMode="decimal" placeholder="e.g. 1.000000" />
           <Button type="submit" disabled={savePending || models.length === 0}>{savePending ? 'Saving…' : 'Save'}</Button>
         </form>

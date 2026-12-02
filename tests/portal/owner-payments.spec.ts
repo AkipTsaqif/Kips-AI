@@ -39,7 +39,7 @@ test('owner claims do not remain visible after stale session revalidation', asyn
   await page.goto('/owner/payments');
   await expect(page.getByText('private-receipt')).toBeVisible();
   signedIn = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(page.getByText('private-receipt')).toHaveCount(0);
 });

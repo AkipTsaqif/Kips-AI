@@ -24,7 +24,9 @@
     "test:gateway": "npx tsx --test tests/gateway/limits.test.ts tests/gateway/omniroute.test.ts && sh tests/scripts/disposable-db.sh gateway",
     "test:portal:client": "tsx --test tests/portal/api.test.ts tests/portal/format.test.ts tests/portal/hooks.test.ts",
     "test:portal:browser": "npm run build && playwright test --config tests/portal/playwright.config.ts",
-    "test:dev:smoke": "sh tests/scripts/dev-smoke.sh"
+    "test:dev:smoke": "sh tests/scripts/dev-smoke.sh",
+    "test:portal:firefox": "npm run build && playwright test --config tests/portal/firefox.playwright.config.ts",
+    "test:dev:firefox": "DEV_PLAYWRIGHT_CONFIG=tests/dev/firefox.playwright.config.ts sh tests/scripts/dev-smoke.sh"
   },
   "dependencies": {
     "@fontsource/pt-sans": "5.3.0",

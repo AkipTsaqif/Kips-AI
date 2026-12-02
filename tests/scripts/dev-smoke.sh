@@ -39,4 +39,4 @@ until grep -q '^Local pricing ready at ' "$log"; do
   tries=$((tries + 1)); [ "$tries" -lt 60 ] || { echo 'Disposable pricing runner did not start' >&2; exit 1; }
   sleep 1
 done
-timeout -k 5s 45s npx playwright test --config tests/dev/playwright.config.ts
+timeout -k 5s 45s npx playwright test --config "${DEV_PLAYWRIGHT_CONFIG:-tests/dev/playwright.config.ts}"

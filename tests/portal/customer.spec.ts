@@ -48,7 +48,7 @@ test('session revalidation removes the previous account and its revealed key', a
   });
   await page.goto('/keys'); await page.getByRole('button', { name: 'Create key' }).click();
   await expect(page.getByText('secret-a')).toBeVisible();
-  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await expect(page.getByText('secret-a')).toHaveCount(0);
   user = null; await page.evaluate(() => window.dispatchEvent(new Event('portal:unauthorized')));
@@ -67,7 +67,7 @@ test('session revalidation replaces the previous account balance on Overview', a
   });
   await page.goto('/');
   await expect(page.getByText('Available credits: 123')).toBeVisible();
-  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Available credits: 456')).toBeVisible();
   await expect(page.getByText('Available credits: 123')).toHaveCount(0);
 });
@@ -133,7 +133,7 @@ test('opaque pagination and interrupted usage stay within the active account', a
   await page.getByRole('button', { name: 'Load more calls' }).click(); await expect(page.getByText('alice-second').filter({ visible: true }).first()).toBeVisible();
   await page.goto('/top-up'); await page.getByRole('button', { name: 'Load more payments' }).click(); await expect.poll(() => seen.length).toBe(2); expect(seen).toEqual([cursor, cursor]);
   await page.goto('/usage');
-  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('bob-first').filter({ visible: true }).first()).toBeVisible(); await expect(page.getByText('alice-first')).toHaveCount(0); await expect(page.getByRole('button', { name: /Load more/ })).toHaveCount(0);
 });
 
@@ -203,7 +203,7 @@ test('late history pages from a previous session do not appear in the new sessio
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
   await page.goto('/usage'); await page.getByRole('button', { name: 'Load more calls' }).click(); await expect.poll(() => requested).toBe(true);
-  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText('bob-model').filter({ visible: true })).toBeVisible();
+  user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByText('bob-model').filter({ visible: true })).toBeVisible();
   release(); await expect(page.getByText('alice-model')).toHaveCount(0);
 });
 
@@ -253,7 +253,7 @@ test('an order response from the previous account cannot affect the new account'
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
   await page.goto('/top-up'); await page.getByRole('button', { name: 'Rp 10,000' }).click();  await page.getByRole('button', { name: 'Pay Rp 10,000' }).click();
-  await expect.poll(() => creates).toBe(1); user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => creates).toBe(1); user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click(); await expect(page.getByText('Available credits: 222')).toBeVisible();
   const bobBalanceRequests = balanceRequests.filter(account => account === 'bob').length;
   const lateResponse = page.waitForResponse(response => response.url().endsWith('/api/payments/orders') && response.request().method() === 'POST');

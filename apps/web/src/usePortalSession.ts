@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, advanceSessionGeneration, isCurrentSessionGeneration, type Session } from './api.js';
 
+export const AWAY_THRESHOLD_MS = 1000;
+
 // A focus check hides private content without throwing away same-account drafts.
 // Explicit changes (logout, expiry, storage) immediately invalidate them.
 // A 401 revalidates while private content remains hidden; a changed or expired session invalidates it.
@@ -30,12 +32,19 @@ export function usePortalSession() {
   }
   useEffect(() => {
     void refresh();
-    const focus = () => { void refresh(true); };
-    const visible = () => { if (document.visibilityState === 'visible') focus(); };
+    let awaySince: number | undefined;
+    const away = () => { awaySince ??= Date.now(); };
+    const focus = () => {
+      if (awaySince === undefined) return;
+      const elapsed = Date.now() - awaySince;
+      awaySince = undefined;
+      if (elapsed >= AWAY_THRESHOLD_MS) void refresh(true);
+    };
+    const visible = () => { if (document.visibilityState === 'hidden') away(); else if (document.visibilityState === 'visible') focus(); };
     const storage = (e: StorageEvent) => { if (e.key === 'portal:session-change') void refresh(); };
     const unauthorized = (e: Event) => { const id = (e as CustomEvent<number>).detail; if (id === undefined || isCurrentSessionGeneration(id)) void refresh(true); };
-    window.addEventListener('focus',focus); document.addEventListener('visibilitychange',visible); window.addEventListener('storage',storage); window.addEventListener('portal:unauthorized',unauthorized);
-    return () => { invalidate(); window.removeEventListener('focus',focus); document.removeEventListener('visibilitychange',visible); window.removeEventListener('storage',storage); window.removeEventListener('portal:unauthorized',unauthorized); };
+    window.addEventListener('blur',away); window.addEventListener('focus',focus); document.addEventListener('visibilitychange',visible); window.addEventListener('storage',storage); window.addEventListener('portal:unauthorized',unauthorized);
+    return () => { invalidate(); window.removeEventListener('blur',away); window.removeEventListener('focus',focus); document.removeEventListener('visibilitychange',visible); window.removeEventListener('storage',storage); window.removeEventListener('portal:unauthorized',unauthorized); };
   }, []);
   useEffect(() => {
     if (!session) return;

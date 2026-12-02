@@ -30,7 +30,10 @@ for (const path of ['/', '/owner/payments']) {
       window.dispatchEvent(new Event('blur'));
       visibility = 'hidden';
       document.dispatchEvent(new Event('visibilitychange'));
-      visibility = 'visible';
+    });
+    await page.waitForTimeout(1050);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       document.dispatchEvent(new Event('visibilitychange'));
       window.dispatchEvent(new Event('focus'));
     });
@@ -45,3 +48,38 @@ for (const path of ['/', '/owner/payments']) {
     await expect(password).toHaveValue('password-12345');
   });
 }
+
+test('brief focus transitions do not revalidate; long away keeps the draft mounted', async ({ page }) => {
+  let checks = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') {
+      if (++checks > 1) await pending;
+      return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
+    }
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: ['model'] } });
+    if (path === '/api/owner/prices') return route.fulfill({ json: [] });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/pricing');
+  const multiplier = page.getByLabel('Multiplier');
+  await multiplier.fill('2.5');
+  await page.clock.install();
+  await page.evaluate(() => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('blur')); });
+  await page.clock.fastForward(500);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(checks).toBe(1);
+  await expect(multiplier).toBeVisible();
+  expect(await multiplier.evaluate(el => !!el.closest('[inert]'))).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => checks).toBe(2);
+  await expect(multiplier).toBeHidden();
+  expect(await multiplier.evaluate(el => !!el.closest('[inert]'))).toBe(true);
+  release();
+  await expect(multiplier).toBeVisible();
+  await expect(multiplier).toHaveValue('2.5');
+});

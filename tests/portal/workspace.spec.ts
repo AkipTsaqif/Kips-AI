@@ -43,7 +43,7 @@ test('switching back to the same account preserves an unfinished top-up without 
   });
   await page.goto('/top-up'); const amount=page.getByLabel('Amount (IDR)'); await amount.fill('1234');
   const before=sessionChecks, reads=balanceReads;
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(()=>sessionChecks).toBeGreaterThan(before);
   await expect(amount).toBeVisible();await expect(amount).toHaveValue('1234');expect(balanceReads).toBe(reads);
 });
@@ -123,7 +123,7 @@ test('pending same-account revalidation conceals and blocks private sidebar', as
   await page.goto('/');
   const email = page.getByText('a@example.test', { exact: true });
   await expect(email).toBeVisible();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => checks).toBeGreaterThan(1);
   await expect(email).toBeHidden();
   for (const name of ['Link Google', 'Sign out']) {
@@ -152,7 +152,7 @@ for (const action of ['link-social', 'sign-out'] as const) {
     await page.goto('/');
     await page.getByRole('button', { name: action === 'link-social' ? 'Link Google' : 'Sign out' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
     await expect.poll(() => requests).toBe(1);
-    user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(page.getByText('bob@example.test', { exact: true })).toBeVisible();
     const before = checks;
     const response = page.waitForResponse(r => r.url().endsWith(`/api/auth/${action}`));
@@ -180,7 +180,7 @@ test('overview shows balance, recent calls and navigates without a new document'
   await expect(page.getByTestId('recent-call-r5')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const before = checks, balanceReads = reads;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => checks).toBeGreaterThan(before);
   await expect(page.getByText('Available credits: 123,456.5')).toBeVisible();
   expect(reads).toBe(balanceReads);
@@ -222,7 +222,7 @@ test('overview discards a late balance after account switch', async ({ page }) =
   await page.goto('/');
   await firstStarted;
   account = 'b';
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Available credits: 12')).toBeVisible();
   release();
   await expect(page.getByText('Available credits: 999')).toHaveCount(0);
