@@ -1,4 +1,4 @@
-import { createShopeePayManualGateway } from './payments/shopeepay.js';
+import { createShopeePayManualGateway, parseMerchantQris } from './payments/shopeepay.js';
 import { manualShopeePayRoutes } from './payments/manual.js';
 import { defaultTopupRate, paymentRoutes } from './payments/routes.js';
 import Fastify from 'fastify';
@@ -25,7 +25,7 @@ type CompletionRequest = {
   stream_options?: { include_usage?: boolean };
 };
 
-type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'> & { manualShopeePay?: { staticPayload: string } };
+type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'> & { manualShopeePay?: { staticPayload: string; demo?: boolean } };
 
 type CreateAppOptions = {
   payments?: PaymentsConfig;
@@ -127,7 +127,7 @@ export function createApp(options: CreateAppOptions) {
     if (manualShopeePay && (gateway || !options.ownerAccountId)) throw new Error('Manual ShopeePay needs an owner and cannot use an automated gateway');
     if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
     app.register(paymentRoutes, { ...terms, database, baseURL, sessionUser,
-      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload) : gateway });
+      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null) : gateway });
     if (manualShopeePay) app.register(manualShopeePayRoutes, { database, baseURL, sessionUser, ownerAccountId: options.ownerAccountId! });
   }
   async function requireVerifiedSession(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
@@ -173,6 +173,23 @@ export function createApp(options: CreateAppOptions) {
     const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
     const last = page.at(-1);
     return { items, nextCursor: rows.rows.length > limit && last ? Buffer.from(JSON.stringify({ createdAt: last.cursor_time, id: last.id })).toString('base64url') : null };
+  });
+  app.get('/api/owner/merchant-qris', { preHandler: requireOwner }, async () => {
+    const result = await database.query('SELECT * FROM payment_merchant_qris ORDER BY version DESC');
+    const history = result.rows.map(row => ({ version: row.version as string, merchantName: row.merchant_name as string,
+      merchantCity: parseMerchantQris(row.payload).merchantCity, ownerAccountId: row.owner_id as string, effectiveAt: row.effective_at as Date }));
+    return { current: history[0] ? { ...history[0], payload: result.rows[0].payload as string } : null,
+      usingDemo: !history.length && options.payments?.manualShopeePay?.demo === true, history };
+  });
+  app.post<{ Body: { payload: string } }>('/api/owner/merchant-qris', {
+    preHandler: [requireOrigin, requireOwner],
+    schema: { body: { type: 'object', additionalProperties: false, required: ['payload'], properties: { payload: { type: 'string', maxLength: 512 } } } },
+  }, async (request, reply) => {
+    let parsed: ReturnType<typeof parseMerchantQris>;
+    try { parsed = parseMerchantQris(request.body.payload); }
+    catch (error) { return reply.code(400).send({ error: `Invalid QRIS: ${error instanceof Error ? error.message : 'invalid payload'}` }); }
+    const result = await database.query('INSERT INTO payment_merchant_qris (payload, merchant_name, owner_id) VALUES ($1,$2,$3) RETURNING version,effective_at', [parsed.normalizedPayload, parsed.merchantName, options.ownerAccountId!]);
+    return reply.code(201).send({ version: result.rows[0].version, merchantName: parsed.merchantName, effectiveAt: result.rows[0].effective_at });
   });
   app.get('/api/owner/topup-rate', { preHandler: requireOwner }, async () => {
     const result = await database.query('SELECT * FROM payment_topup_rate ORDER BY version DESC');

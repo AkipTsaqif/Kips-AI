@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { formatUnits, MAX_UNITS } from '../billing/fixed.js';
 
 export type PaymentGateway = {
@@ -8,7 +8,7 @@ export type PaymentGateway = {
   // Only return authenticated successful confirmations. Never trust customer input.
   verify(request: FastifyRequest): Promise<{ provider: string; orderId: string; amountIdr: string; currency: string } | null>;
   // A future provider integration must supply real payment instructions here.
-  instructions(order: { id: string; amountIdr: number; expiresAt: string }): Promise<string | null>;
+  instructions(order: { id: string; amountIdr: number; expiresAt: string }, client?: PoolClient): Promise<string | null>;
 };
 export type PaymentOptions = {
   database: Pool;
@@ -82,7 +82,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       const id = randomUUID();
       let payload: string | null;
-      try { payload = await gateway.instructions({ id, amountIdr: Number(q.amount_idr), expiresAt: q.expires_at.toISOString() }); }
+      try { payload = await gateway.instructions({ id, amountIdr: Number(q.amount_idr), expiresAt: q.expires_at.toISOString() }, client); }
       catch { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       if (typeof payload !== 'string' || !payload.trim()) { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }

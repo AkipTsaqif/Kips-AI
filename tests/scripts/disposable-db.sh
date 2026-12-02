@@ -8,6 +8,7 @@ case "$suite" in
   gateway) testpath=gateway/integration ;;
   e2e) testpath=e2e/customer-flow ;;
   portal-flow) testpath=e2e/portal-flow ;;
+  merchant-qris) testpath=payments/merchant-qris ;;
   topup-rate) testpath=payments/topup-rate ;;
   manual) testpath=payments/manual ;;
   manual-flow) testpath=e2e/manual-payments ;;

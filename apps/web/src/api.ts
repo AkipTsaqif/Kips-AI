@@ -1,3 +1,4 @@
+export type MerchantQrisEntry = { version: string; merchantName: string; merchantCity: string; ownerAccountId: string; effectiveAt: string };
 export type Account = { id: string; email: string; isOwner: boolean; models: string[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
 export type TopupRate = { version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
@@ -65,6 +66,8 @@ export const api = {
   account: () => request<Account>('/api/account'),
   prices: () => request<Price[]>('/api/owner/prices'),
   setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
+  merchantQris: () => request<{ current: (MerchantQrisEntry & { payload: string }) | null; history: MerchantQrisEntry[]; usingDemo: boolean }>('/api/owner/merchant-qris'),
+  setMerchantQris: (payload: string) => request<{ version: string; merchantName: string; effectiveAt: string }>('/api/owner/merchant-qris', 'POST', { payload }),
   topupRate: () => request<{ current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),
   setTopupRate: (idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { idrPerMillionTokens }),
   linkGoogle: () => request<{ url: string }>('/api/auth/link-social', 'POST', { provider: 'google', callbackURL: location.origin }),

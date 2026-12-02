@@ -1,8 +1,9 @@
 import type { FastifyRequest } from 'fastify';
+import type { PoolClient } from 'pg';
 import type { PaymentGateway } from './routes.js';
 
 /** CRC-16/CCITT-FALSE, as used by EMVCo merchant-presented payloads. */
-function crc16(payload: string): string {
+export function crc16(payload: string): string {
   let crc = 0xffff;
   for (let index = 0; index < payload.length; index += 1) {
     crc ^= payload.charCodeAt(index) << 8;
@@ -113,15 +114,23 @@ function amountField(amountIdr: number): Field {
   return { tag: '54', value };
 }
 
-export function createShopeePayManualGateway(staticPayload: string): PaymentGateway {
-  const template = validateStaticTemplate(staticPayload);
-  const withoutDynamic = template.filter(field => field.tag !== '01' && field.tag !== '54' && field.tag !== '55' && field.tag !== '56' && field.tag !== '57' && field.tag !== '63');
+export function parseMerchantQris(payload: string) {
+  const fields = validateStaticTemplate(payload);
+  return { normalizedPayload: normalize(payload), merchantName: tag(fields, '59')!.value, merchantCity: tag(fields, '60')?.value ?? '' };
+}
+
+export function createShopeePayManualGateway(staticPayload: string, getTemplate?: (client: PoolClient) => Promise<string | null>): PaymentGateway {
+  const fallback = validateStaticTemplate(staticPayload);
   const provider = 'shopeepay-manual';
   return {
     provider,
-    instructions: async (order: { id: string; amountIdr: number; expiresAt: string }): Promise<string> => {
+    instructions: async (order: { id: string; amountIdr: number; expiresAt: string }, client?: PoolClient): Promise<string> => {
       void order.id;
       void order.expiresAt;
+      if (getTemplate && !client) throw new Error('Transaction client required');
+      const stored = getTemplate && client ? await getTemplate(client) : null;
+      const template = stored ? validateStaticTemplate(stored) : fallback;
+      const withoutDynamic = template.filter(field => !['01', '54', '55', '56', '57', '63'].includes(field.tag));
       return serialize([...withoutDynamic, { tag: '01', value: '12' }, amountField(order.amountIdr)]);
     },
     verify: async (_request: FastifyRequest): Promise<null> => null,

@@ -12,7 +12,7 @@ const orders = [
 const pending = { id: 'ord_01JNEW', status: 'pending', amountIdr: 50000, credits: '50000', createdAt: iso(0), expiresAt: iso(15), manualReview: true, qrisPayload: '00020101021226670016COM.NOBUBANK.WWW01189360050300000898240214KIPS5204481253033605802ID5909KIPS AI6007JAKARTA6304ABCD' };
 const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', status: i === 2 ? 'interrupted' : i === 1 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
 
-async function mock(page: any) {
+async function mock(page: any, configured = false) {
   await page.route('**/api/**', (r: any) => {
     const url = new URL(r.request().url()); const p = url.pathname;
     if (p === '/api/auth/get-session') return r.fulfill({ json: session });
@@ -25,6 +25,7 @@ async function mock(page: any) {
     if (p.includes('orders')) return r.fulfill({ json: { items: [pending, ...orders], nextCursor: 'x' } });
     if (p === '/api/keys') return r.fulfill({ json: [{ id: 'key_01JA1', created_at: iso(-500), revoked_at: null }, { id: 'key_01JA0', created_at: iso(-9000), revoked_at: iso(-600) }] });
     if (p.includes('calls')) return r.fulfill({ json: { items: calls, nextCursor: 'y' } });
+    if (p === '/api/owner/merchant-qris') { const current = configured ? { version: '1', merchantName: 'Example Store', merchantCity: 'Bandung', ownerAccountId: 'owner-1', effectiveAt: iso(-10), payload: 'example' } : null; return r.fulfill({ json: { current, history: current ? [current] : [], usingDemo: !configured } }); }
     if (p === '/api/owner/topup-rate') { const rate = { version: '1', idrPerMillionTokens: 15000, ownerAccountId: 'owner-1', effectiveAt: iso(-10) }; return r.fulfill({ json: { current: rate, history: [rate], defaultIdrPerMillionTokens: null } }); }
     if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', ownerAccountId: 'owner-1', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', ownerAccountId: 'owner-1', effectiveAt: iso(-9000) }] });
     if (p.includes('owner') && p.includes('claims')) return r.fulfill({ json: { items: [{ orderId: 'ord_01JABCDEF123456', userId: 'usr_9f8e7d6c5b4a', claimedAt: iso(-5), amountIdr: 50000, credits: '50000', payerReference: '1234567890SHOPEE' }], nextCursor: null } });
@@ -53,7 +54,11 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.getByTestId('call-req_0abcdef0123456789').filter({ visible: true }).waitFor();
     await page.screenshot({ path: `${out}/${name}-usage.png`, fullPage: true });
     await page.goto('/owner/payments'); await page.waitForTimeout(600);
-    await page.screenshot({ path: `${out}/${name}-owner-payments.png`, fullPage: true });
+    await page.getByText('Demo QR in use.', { exact: false }).waitFor();
+    await page.screenshot({ path: `${out}/${name}-owner-payments-demo.png`, fullPage: true });
+    await page.unroute('**/api/**'); await mock(page, true); await page.reload();
+    await page.getByText('Example Store').first().waitFor();
+    await page.screenshot({ path: `${out}/${name}-owner-payments-configured.png`, fullPage: true });
     await page.goto('/owner/pricing'); await page.waitForTimeout(600);
     await page.screenshot({ path: `${out}/${name}-owner-pricing.png`, fullPage: true });
     if (name === 'desktop') {

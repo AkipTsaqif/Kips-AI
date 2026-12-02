@@ -1,6 +1,9 @@
+import jsQR from 'jsqr';
+import { Upload } from 'lucide-react';
+import { DataTable } from '../ui/data-table.js';
 import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { api, type OwnerPaymentClaim } from '../api.js';
+import { api, ApiError, type OwnerPaymentClaim } from '../api.js';
 import { usePaged } from '../hooks/usePaged.js';
 import { formatCredits, formatDate, formatIdr } from '../format.js';
 import { Button, Card, CopyButton, Field, Notice, PageHeader, StatusBadge } from '../ui/index.js';
@@ -121,11 +124,100 @@ function Claims({ boundary }: { boundary: SessionBoundary }) {
   </section>;
 }
 
+function MerchantQris({ boundary }: { boundary: SessionBoundary }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.merchantQris>> | null>(null);
+  const [payload, setPayload] = useState('');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const active = useRef(true);
+  const readSequence = useRef(0);
+  const uploadSequence = useRef(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    active.current = true;
+    const sequence = ++readSequence.current;
+    void api.merchantQris().then(result => {
+      if (active.current && boundary.isCurrent() && sequence === readSequence.current) setData(result);
+    }).catch(error => {
+      if (active.current && boundary.isCurrent() && sequence === readSequence.current) setError(message(error));
+    });
+    return () => { active.current = false; readSequence.current++; uploadSequence.current++; };
+  }, [boundary]);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy.current || !boundary.isCurrent()) return;
+    busy.current = true;
+    const sequence = ++readSequence.current;
+    uploadSequence.current++;
+    setPending(true);
+    setError('');
+    try {
+      await api.setMerchantQris(payload);
+      const result = await api.merchantQris();
+      if (active.current && boundary.isCurrent() && sequence === readSequence.current) { setData(result); setPayload(''); }
+    } catch (error) {
+      if (active.current && boundary.isCurrent()) setError(error instanceof ApiError && error.status === 400 && error.serverError ? error.serverError : message(error));
+    } finally {
+      busy.current = false;
+      if (active.current && boundary.isCurrent()) setPending(false);
+    }
+  }
+
+  async function upload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    const sequence = ++uploadSequence.current;
+    try {
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Use a PNG, JPEG, or WebP image.');
+      if (file.size > 10 * 1024 * 1024) throw new Error('Image must be 10 MB or smaller.');
+      const bitmap = await createImageBitmap(file);
+      try {
+        const canvas = document.createElement('canvas');
+        if (!bitmap.width || !bitmap.height || bitmap.width > 12000 || bitmap.height > 12000 || bitmap.width * bitmap.height > 40000000) throw new Error('Image dimensions are too large.');
+        const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Unable to read image.');
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const image = context.getImageData(0, 0, canvas.width, canvas.height);
+        const decoded = jsQR(image.data, image.width, image.height);
+        if (!decoded) throw new Error('No QR code found in this image.');
+        if (active.current && boundary.isCurrent() && sequence === uploadSequence.current) { setPayload(decoded.data); setError(''); }
+      } finally { bitmap.close(); }
+    } catch (error) {
+      if (active.current && boundary.isCurrent() && sequence === uploadSequence.current) setError(message(error));
+    }
+  }
+
+  return <Card className="min-w-0 space-y-4 p-4">
+    <h2 className="text-xl font-bold">Payment QR code</h2>
+    {data?.usingDemo && <Notice variant="warning" role="note">Demo QR in use. Customers cannot pay it. Upload your ShopeePay static QRIS.</Notice>}
+    {data?.current && <p>{data.current.merchantName} · {data.current.merchantCity} · {formatDate(data.current.effectiveAt)}</p>}
+    <form className="space-y-3" onSubmit={save} aria-busy={pending}>
+      <label className="grid gap-2 font-medium">QRIS text<textarea className="min-h-24 w-full rounded-md border border-border bg-background px-3 py-2 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={payload} onChange={event => { uploadSequence.current++; setPayload(event.target.value); }} maxLength={512} /></label>
+      <div><Button type="button" variant="secondary" onClick={() => fileInput.current?.click()}><Upload aria-hidden="true" />Upload QR image</Button><input ref={fileInput} className="sr-only" tabIndex={-1} aria-label="Upload QR image" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => void upload(event)} /></div>
+      <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save QR code'}</Button>
+    </form>
+    {error && <Notice variant="error">{error}</Notice>}
+    {data && data.history.length > 0 && <DataTable rows={data.history} getRowKey={row => row.version} columns={[
+      { key: 'version', header: 'Version', cell: row => row.version },
+      { key: 'merchant', header: 'Merchant', cell: row => row.merchantName },
+      { key: 'effective', header: 'Effective at', cell: row => formatDate(row.effectiveAt) },
+    ]} />}
+  </Card>;
+}
+
 export function OwnerPayments({session, error, checking, boundary}: VerifiedPortal) {
   return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
       <PageHeader title="Payment approvals" description="Verify incoming merchant payments before adding customer tokens." />
       {error && <Notice variant="error">{error}</Notice>}
+      <MerchantQris boundary={boundary} />
       <Claims boundary={boundary} />
     </div>
   </main>;
