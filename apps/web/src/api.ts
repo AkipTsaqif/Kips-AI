@@ -1,3 +1,5 @@
+export type Account = { id: string; email: string; isOwner: boolean; models: string[] };
+export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
 export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
 export type Key = { id: string; created_at: string; revoked_at: string | null };
 export type Call = { requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
@@ -6,6 +8,18 @@ export type Order = { id: string; status: OrderStatus; amountIdr: number; credit
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type OwnerPaymentClaim = { orderId: string; userId: string; amountIdr: number; credits: string; claimedAt: string; payerReference: string };
 export type OwnerPaymentClaims = { items: OwnerPaymentClaim[]; nextCursor?: string | null };
+
+export class ApiError extends Error {
+  status: number;
+  serverError?: string;
+
+  constructor(status: number, serverError?: string) {
+    super(`Request failed (${status}). Please try again.`);
+    this.name = 'ApiError';
+    this.status = status;
+    this.serverError = serverError;
+  }
+}
 
 let sessionGeneration = 0;
 
@@ -24,7 +38,18 @@ async function request<T>(path: string, method = 'GET', body?: object): Promise<
   if (response.status === 401 && path !== '/api/auth/get-session' && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<number>('portal:unauthorized', { detail: generation }));
   }
-  if (!response.ok) throw new Error(`Request failed (${response.status}). Please try again.`);
+  if (!response.ok) {
+    let serverError: string | undefined;
+    try {
+      const body: unknown = await response.json();
+      if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+        serverError = body.error;
+      }
+    } catch {
+      // Error responses need not contain JSON.
+    }
+    throw new ApiError(response.status, serverError);
+  }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
@@ -32,6 +57,10 @@ async function request<T>(path: string, method = 'GET', body?: object): Promise<
 const page = (path: string, cursor?: string) => `${path}?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
 
 export const api = {
+  account: () => request<Account>('/api/account'),
+  prices: () => request<Price[]>('/api/owner/prices'),
+  setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
+  linkGoogle: () => request<{ url: string }>('/api/auth/link-social', 'POST', { provider: 'google', callbackURL: location.origin }),
   session: () => request<Session>('/api/auth/get-session'),
   auth: <T = unknown>(action: string, body: object) => request<T>(`/api/auth/${action}`, 'POST', body),
   keys: () => request<Key[]>('/api/keys'),

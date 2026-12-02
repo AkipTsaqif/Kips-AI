@@ -34,3 +34,31 @@ test('quotes and orders use server contracts and fail on unavailable payments', 
   globalThis.fetch = async () => new Response(null, { status: 503 });
   await assert.rejects(api.options(), /503/);
 });
+
+test('new account, pricing and Google endpoints use their contracts', async () => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  globalThis.fetch = async (input, init) => { requests.push({ url: String(input), init }); return Response.json({}); };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://example.test' } });
+  try {
+    await api.account(); await api.prices(); await api.setPrice('model', '1.5'); await api.linkGoogle();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'location', previous);
+    else Reflect.deleteProperty(globalThis, 'location');
+  }
+  assert.deepEqual(requests.map(r => [r.url, r.init?.method]), [
+    ['/api/account', 'GET'], ['/api/owner/prices', 'GET'], ['/api/owner/prices', 'POST'], ['/api/auth/link-social', 'POST'],
+  ]);
+  assert.deepEqual(JSON.parse(String(requests[2].init?.body)), { model: 'model', multiplier: '1.5' });
+  assert.deepEqual(JSON.parse(String(requests[3].init?.body)), { provider: 'google', callbackURL: 'https://example.test' });
+});
+
+test('ApiError exposes status and optional server error without changing its message', async () => {
+  const { ApiError } = await import('../../apps/web/src/api.js');
+  for (const status of [400, 401, 403]) {
+    globalThis.fetch = async () => Response.json({ error: 'detail' }, { status });
+    await assert.rejects(api.account(), error => error instanceof ApiError && error.status === status && error.serverError === 'detail' && error.message === `Request failed (${status}). Please try again.`);
+  }
+  globalThis.fetch = async () => new Response('not json', { status: 500 });
+  await assert.rejects(api.account(), error => error instanceof ApiError && error.serverError === undefined);
+});
