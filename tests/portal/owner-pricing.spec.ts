@@ -8,7 +8,7 @@ for (const scenario of ['models', 'empty', 'forbidden'] as const) {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
-      if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: scenario !== 'forbidden', models: scenario === 'empty' ? [] : ['first-model', 'second-model'] } });
+      if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: scenario !== 'forbidden', models: scenario === 'empty' ? [] : ['model-a', 'model-b'] } });
       if (path === '/api/owner/prices') {
         if (scenario === 'forbidden') return route.fulfill({ status: 403 });
         if (request.method() === 'POST') { posted = request.postDataJSON(); return route.fulfill({ json: { version: '1', effectiveAt: '2025-01-01T00:00:00Z' } }); }
@@ -18,14 +18,21 @@ for (const scenario of ['models', 'empty', 'forbidden'] as const) {
     });
     await page.goto('/owner/pricing');
     if (scenario === 'models') {
-      await expect(page.getByLabel('Model').locator('option')).toHaveText(['first-model', 'second-model']);
-      await page.getByLabel('Model').selectOption('second-model');
+      const select = page.getByRole('combobox', { name: 'Model' });
+      await expect(select).toHaveText('model-a');
+      await select.click();
+      const listbox = page.getByRole('listbox');
+      const bounds = await listbox.boundingBox();
+      expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 375).toBe(true);
+      await page.getByRole('option', { name: 'model-b' }).click();
+      await expect(select).toHaveText('model-b');
       await page.getByLabel('Multiplier').fill('2.5');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect.poll(() => posted).toEqual({ model: 'second-model', multiplier: '2.5' });
+      await expect.poll(() => posted).toEqual({ model: 'model-b', multiplier: '2.5' });
       await expect(page.getByRole('status')).toHaveText('Price saved.');
     } else if (scenario === 'empty') {
       await expect(page.getByText('No models are available.')).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Model' })).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
     } else {
       await expect(page.getByRole('status')).toHaveText('A verified owner session is required.');
@@ -113,4 +120,49 @@ test('rate save reports a forbidden response', async ({ page }) => {
   await page.getByLabel('Rp per 1M tokens').fill('15000');
   await page.getByRole('button', { name: 'Save rate' }).click();
   await expect(page.getByText('Could not save the rate. Check the value and owner session.')).toBeVisible();
+});
+
+test('open model list uses a dark surface and closes during session revalidation', async ({ page }) => {
+  let checks = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.addInitScript(() => localStorage.setItem('kips-ai-theme', 'dark'));
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') {
+      if (++checks > 1) await gate;
+      return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
+    }
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: ['model-a', 'model-b'] } });
+    if (path === '/api/owner/prices') return route.fulfill({ json: [] });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/pricing');
+  await page.getByRole('combobox', { name: 'Model' }).click();
+  const listbox = page.getByRole('listbox');
+  await expect(listbox).toBeVisible();
+  const background = await listbox.evaluate(element => getComputedStyle(element).backgroundColor);
+  expect(background).toBe('rgb(23, 23, 23)');
+  await page.evaluate(() => window.dispatchEvent(new Event('portal:unauthorized')));
+  await expect(listbox).toHaveCount(0);
+  release();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toBeVisible();
+});
+
+test('account switch removes an open model list', async ({ page }) => {
+  let account = 'owner';
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: account, email: `${account}@example.test` }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
+    if (path === '/api/account') return route.fulfill({ json: { id: account, isOwner: true, models: ['model-a', 'model-b'] } });
+    if (path === '/api/owner/prices') return route.fulfill({ json: [] });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/pricing');
+  await page.getByRole('combobox', { name: 'Model' }).click();
+  await expect(page.getByRole('listbox')).toBeVisible();
+  account = 'other';
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'portal:session-change' })));
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Model' })).toBeVisible();
 });

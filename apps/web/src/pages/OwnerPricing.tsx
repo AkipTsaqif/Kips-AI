@@ -3,7 +3,7 @@ import { api, type Price, type TopupRate } from '../api.js';
 import { formatDate, formatDateTitle, formatIdr } from '../format.js';
 import { useAccount } from '../hooks/useAccount.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
-import { Button, Card, DataTable, Field, Label, Notice, PageHeader, Select, type DataTableColumn } from '../ui/index.js';
+import { Button, Card, DataTable, Field, Label, Notice, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, type DataTableColumn } from '../ui/index.js';
 
 const columns: DataTableColumn<Price>[] = [
   { key: 'version', header: 'Version', mobileHeader: true, cell: price => price.version },
@@ -85,6 +85,7 @@ function TopupRateCard({ boundary }: Pick<VerifiedPortal, 'boundary'>) {
 export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
   const { models, loading: modelsLoading } = useAccount(boundary);
   const [model, setModel] = useState('');
+  const [selectOpen, setSelectOpen] = useState(false);
   const [prices, setPrices] = useState<Price[]>([]);
   const [multiplier, setMultiplier] = useState('');
   const [message, setMessage] = useState('');
@@ -95,6 +96,7 @@ export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
   const active = useRef(true);
 
   useEffect(() => { if (!models.includes(model)) setModel(models[0] ?? ''); }, [models, model]);
+  useEffect(() => { if (checking) setSelectOpen(false); }, [checking]);
 
   async function load() {
     const current = ++sequence.current;
@@ -149,7 +151,13 @@ export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
         <h2 className="text-xl font-bold">Model multiplier</h2>
         <p>1.0 = one token per token processed. Use more than 1.0 for expensive models.</p>
         <form onSubmit={save} className="max-w-md space-y-4" aria-busy={savePending}>
-          <div data-slot="field" className="space-y-1"><Label htmlFor="pricing-model">Model</Label><Select id="pricing-model" value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item} value={item}>{item}</option>)}</Select></div>
+          <div data-slot="field" className="space-y-1">
+            <Label htmlFor="pricing-model">Model</Label>
+            <Select value={model} onValueChange={setModel} open={selectOpen && !checking} onOpenChange={setSelectOpen} disabled={models.length === 0}>
+              <SelectTrigger id="pricing-model"><SelectValue /></SelectTrigger>
+              <SelectContent>{models.map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
           <Field label="Multiplier" value={multiplier} onChange={event => setMultiplier(event.target.value)} required inputMode="decimal" placeholder="e.g. 1.000000" />
           <Button type="submit" disabled={savePending || models.length === 0}>{savePending ? 'Saving…' : 'Save'}</Button>
         </form>

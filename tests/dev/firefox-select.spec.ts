@@ -10,9 +10,8 @@ test('Firefox model select remains interactive', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your workspace' })).toBeVisible();
   await page.goto('/owner/pricing');
-  const select = page.getByLabel('Model', { exact: true });
-  await expect(select.locator('option')).toHaveCount(1, { timeout: 5000 });
-  await expect(select).toHaveValue('fixture-enabled');
+  const select = page.getByRole('combobox', { name: 'Model' });
+  await expect(select).toHaveText('fixture-enabled', { timeout: 5000 });
   let sessions = 0;
   page.on('request', request => { if (request.url().includes('/api/auth/get-session')) sessions++; });
   await select.evaluate(element => {
@@ -29,10 +28,8 @@ test('Firefox model select remains interactive', async ({ page }) => {
     document.addEventListener('visibilitychange', () => state.events.push(document.visibilityState));
   });
   await select.click();
-  await select.focus();
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Alt+ArrowDown');
-  await expect(select).toHaveValue('fixture-enabled');
+  await page.getByRole('option', { name: 'fixture-enabled' }).click();
+  await expect(select).toHaveText('fixture-enabled');
   const state = await select.evaluate(element => {
     const state = (window as any).__selectTest;
     return { same: state.element === element, hidden: state.hidden, events: state.events };

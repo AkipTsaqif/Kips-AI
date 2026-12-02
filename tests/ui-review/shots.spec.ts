@@ -16,7 +16,7 @@ async function mock(page: any) {
   await page.route('**/api/**', (r: any) => {
     const url = new URL(r.request().url()); const p = url.pathname;
     if (p === '/api/auth/get-session') return r.fulfill({ json: session });
-    if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: ['fixture-enabled'] } });
+    if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: ['fixture-enabled', 'model-b'] } });
     if (p === '/api/balance') return r.fulfill({ json: { availableCredits: '123456' } });
     if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000], tokensRate: { idrPerMillionTokens: 15000 } } });
     if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
@@ -56,6 +56,11 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.screenshot({ path: `${out}/${name}-owner-payments.png`, fullPage: true });
     await page.goto('/owner/pricing'); await page.waitForTimeout(600);
     await page.screenshot({ path: `${out}/${name}-owner-pricing.png`, fullPage: true });
+    if (name === 'desktop') {
+      await page.getByRole('combobox', { name: 'Model' }).click();
+      await page.getByRole('option', { name: 'model-b' }).waitFor();
+      await page.screenshot({ path: `${out}/desktop-owner-pricing-select-open.png`, fullPage: true });
+    }
     await page.evaluate(() => localStorage.setItem('kips-ai-theme', 'dark'));
     await page.goto('/'); await page.waitForTimeout(600);
     await page.screenshot({ path: `${out}/${name}-customer-dark.png`, fullPage: true });

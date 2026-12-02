@@ -14,9 +14,8 @@ test('Firefox keyboard selection saves the changed model', async ({ page }) => {
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/pricing');
-  const select = page.getByLabel('Model', { exact: true });
-  await expect(select.locator('option')).toHaveText(['model-a', 'model-b']);
-  await expect(select).toHaveValue('model-a');
+  const select = page.getByRole('combobox', { name: 'Model' });
+  await expect(select).toHaveText('model-a');
   await select.evaluate(element => {
     const state = { element, hidden: 0, events: [] as string[] };
     (window as any).__selectTest = state;
@@ -27,8 +26,11 @@ test('Firefox keyboard selection saves the changed model', async ({ page }) => {
   });
   const before = sessions;
   await select.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option', { name: 'model-a' })).toBeVisible();
   await page.keyboard.press('ArrowDown');
-  await expect(select).toHaveValue('model-b');
+  await page.keyboard.press('Enter');
+  await expect(select).toHaveText('model-b');
   await page.getByLabel('Multiplier').fill('2.5');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => posted).toEqual({ model: 'model-b', multiplier: '2.5' });
