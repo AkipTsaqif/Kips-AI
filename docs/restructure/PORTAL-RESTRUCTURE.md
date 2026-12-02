@@ -12,6 +12,38 @@ The user approved a **full restructure**, not a bug-only pass.
 The sections below this update record the original handoff and its historical state. Their
 proposals, open decisions, and verification notes do not describe the current status.
 
+### Follow-up round (2026-12-02)
+
+The user reported that owner payments stayed on loading in dev mode and that the Model select
+in Firefox did nothing. The user also wanted to set credits per top-up.
+
+At multiplier 1.0, one credit equals one token. Per-model multipliers remain. A missing model
+price still refuses calls. The owner sets an audited, versioned top-up rate in Rp per 1,000,000
+tokens. New quotes use the latest rate; existing quotes keep their rate. The result rounds down
+to whole tokens. If no rate exists, the server uses its configured `creditsPerIdr` default.
+The UI says tokens; API field names remain unchanged.
+
+- The claims pager handles StrictMode effect replay; `test:dev:smoke` checks owner pages.
+- Focus revalidation waits until the user has been away for at least one second
+  (`AWAY_THRESHOLD_MS`). The model selector uses the kit Select. `test:portal:firefox` and
+  `test:dev:firefox` cover it. Headless tests did **not** reproduce the Firefox root cause;
+  the user must confirm the fix in real Firefox.
+- Migration `007_topup_rate` and owner endpoints add the rate. Local bootstrap upgrades
+  persistent databases from v6 to v7; `test:topup-rate` covers the upgrade and rates.
+- Owner pricing has the rate UI. Customer-facing balances and usage say tokens.
+- Local and dev runner scripts verify PID start time before process cleanup.
+
+Follow-up commits:
+
+- `0937ef7` fix(portal): keep owner claims loading StrictMode-safe and add dev-mode smoke test
+- `25f5c24` fix(portal): skip focus revalidation for brief blurs and add kit select with Firefox tests
+- `42c826f` feat(payments): add owner-set top-up rate in Rp per million tokens
+- `e542daf` feat(portal): add owner top-up rate UI and show balances in tokens
+
+On Linux, run `npm ci && npm run build && npm run local:pricing` with Docker. Set the rate
+under Owner pricing. `npm run local` requires the `postgresql-16` server package for `initdb`
+and `pg_ctl`; the client package alone is not enough.
+
 ### Decisions
 
 - Use the shadcn toolchain: `class-variance-authority` (cva), `clsx`, `tailwind-merge`,
@@ -62,18 +94,21 @@ copy explains the steps and that a submitted reference is not settlement.
 
 ### Verification results
 
-These results are from the restructure verification; the screenshot run and typecheck are also
-run in the documentation task.
+These results are from the follow-up verification. The screenshot harness also passed 4/4.
 
 | Check | Result |
 |---|---|
 | Typecheck | ✓ |
 | Build | ✓ |
-| `test:portal:client` | 16/16 |
-| `test:portal:browser` | 58/58; 174/174 with `--repeat-each 3` |
+| `test:portal:client` | 19/19 |
+| `test:portal:browser` | 62/62 |
+| `test:portal:firefox` | 1/1 |
+| `test:dev:smoke` | 1/1 |
+| `test:dev:firefox` | 1/1 |
 | `test:portal:integrated` | 1/1 |
 | `test:browser:pricing` | 1/1 |
 | `test:identity` | 5/5 |
+| `test:topup-rate` | 2/2 |
 | `test:contract` | ✓ |
 | `test:billing` | ✓ |
 | `test:gateway` | ✓ |
