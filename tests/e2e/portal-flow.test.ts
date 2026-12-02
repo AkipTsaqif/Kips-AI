@@ -182,10 +182,13 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(pageB.getByText(orderId, { exact: false })).toHaveCount(0);
     await expect(pageB.getByText(completedRequestId, { exact: true })).toHaveCount(0);
 
+    await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await pageA.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(pageA.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
     await signIn(pageA, uiOrigin, 'b@example.test');
-    await expect(pageA.getByText('b@example.test', { exact: false })).toBeVisible();
+    await pageA.getByRole('button', { name: 'Open navigation' }).click();
+    await expect(pageA.locator('.app-sidebar').getByText('b@example.test', { exact: true })).toBeVisible();
+    await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await expect(pageA.getByText(/^Available credits: 0$/)).toBeVisible();
     await expect(section(pageA, 'API keys').locator('ul li')).toHaveCount(0);
     await expect(section(pageA, 'Balance and top-up').locator('li')).toHaveCount(0);
@@ -246,7 +249,11 @@ async function signIn(page: Page, origin: string, email: string) {
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill('fixture-password-123');
   await page.locator('form').getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByText(email, { exact: false })).toBeVisible();
+  const menu = page.getByRole('button', { name: 'Open navigation' });
+  await expect(page.locator('.app-sidebar').getByText(email, { exact: true })).toHaveCount(1);
+  if (await menu.isVisible()) await menu.click();
+  await expect(page.locator('.app-sidebar').getByText(email, { exact: true })).toBeVisible();
+  if (await menu.isVisible()) await menu.click();
 }
 
 async function waitForMail(fixture: Fixture, email: string) {

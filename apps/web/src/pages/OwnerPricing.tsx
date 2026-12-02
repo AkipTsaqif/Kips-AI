@@ -81,7 +81,7 @@ export function OwnerPricing() {
 
   const accessLabel = access === 'checking' ? 'Checking owner access' : access === 'verified' ? 'Owner access verified' : 'Owner access required';
 
-  return <main className="shell mx-auto w-full max-w-6xl space-y-5 p-4 text-neutral-950 dark:text-neutral-50 sm:p-6 lg:p-8">
+  return <main className="legacy-content shell mx-auto w-full max-w-6xl space-y-5 p-4 text-neutral-950 dark:text-neutral-50 sm:p-6 lg:p-8">
     <div className="workspace-header flex flex-col gap-3 border-b border-neutral-200 pb-4 dark:border-neutral-800 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <p className="eyebrow mb-1 text-xs font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">Owner workspace / pricing</p>

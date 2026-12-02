@@ -1,82 +1,43 @@
-import React, { useEffect, useState } from 'react';
-import {
-  CreditCard,
-  LayoutDashboard,
-  Menu,
-  Moon,
-  Monitor,
-  PanelLeft,
-  SlidersHorizontal,
-  Sun,
-  X,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { CreditCard, KeyRound, LayoutDashboard, Menu, Moon, Monitor, SlidersHorizontal, Sun, Wallet, ChartNoAxesCombined } from 'lucide-react';
+import { api, currentSessionGeneration } from './api.js';
+import { useAccount } from './hooks/useAccount.js';
+import type { VerifiedPortal } from './usePortalSession.js';
 
-type ThemeMode = 'system' | 'light' | 'dark';
-
-const THEME_STORAGE_KEY = 'kips-ai-theme';
-
-const navigation = [
-  {
-    href: '/',
-    label: 'Customer portal',
-    description: 'Credits, keys, and activity',
-    icon: LayoutDashboard,
-  },
-  {
-    href: '/owner/payments',
-    label: 'Owner payments',
-    description: 'Review manual claims',
-    icon: CreditCard,
-  },
-  {
-    href: '/owner/pricing',
-    label: 'Owner pricing',
-    description: 'Manage model rates',
-    icon: SlidersHorizontal,
-  },
+type ThemeMode = 'light' | 'dark' | 'system';
+const links = [
+  { href: '/', label: 'Overview', icon: LayoutDashboard },
+  { href: '/top-up', label: 'Top up', icon: Wallet },
+  { href: '/keys', label: 'API keys', icon: KeyRound },
+  { href: '/usage', label: 'Usage', icon: ChartNoAxesCombined },
+];
+const ownerLinks = [
+  { href: '/owner/payments', label: 'Owner payments', icon: CreditCard },
+  { href: '/owner/pricing', label: 'Owner pricing', icon: SlidersHorizontal },
+];
+const options = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'system', label: 'System', icon: Monitor },
 ] as const;
 
-const normalizePath = (path: string) => {
-  const pathname = path.split('?')[0] || '/';
-  if (pathname === '/') return pathname;
-  return pathname.replace(/\/+$/, '') || '/';
-};
-
-const routeForPath = (path: string) => {
-  const normalized = normalizePath(path);
-  return navigation.find(item => item.href !== '/' && normalized.startsWith(item.href))
-    ?? navigation[0];
-};
-
-const readTheme = (): ThemeMode => {
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
-  } catch {
-    // Private browsing and locked-down storage should not block the workspace.
-  }
-  return 'system';
-};
-
-function useNarrowScreen() {
-  const [isNarrow, setIsNarrow] = useState(false);
-
+export function Workspace({ children, path, session, clear, refresh, checking, boundary, setError }: VerifiedPortal & { children: React.ReactNode; path: string }) {
+  const { isOwner } = useAccount(boundary);
+  const [open, setOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const mounted = useRef(false);
+  const linkBusy = useRef(false);
+  const signOutBusy = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const value = localStorage.getItem('kips-ai-theme');
+      return value === 'light' || value === 'dark' ? value : 'system';
+    } catch { return 'system'; }
+  });
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 767px)');
-    const update = () => setIsNarrow(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-
-  return isNarrow;
-}
-
-function useTheme() {
-  const [theme, setTheme] = useState<ThemeMode>(readTheme);
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const media = matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'system' && media.matches);
       const root = document.documentElement;
@@ -85,183 +46,81 @@ function useTheme() {
       root.classList.toggle('dark', dark);
       root.style.colorScheme = dark ? 'dark' : 'light';
     };
-
     apply();
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // The selected theme still applies for this session when storage is unavailable.
-    }
-
+    try { localStorage.setItem('kips-ai-theme', theme); } catch { /* Storage is optional. */ }
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
   }, [theme]);
-
-  return [theme, setTheme] as const;
-}
-
-function ThemeToggle({ theme, onChange }: { theme: ThemeMode; onChange: (theme: ThemeMode) => void }) {
-  const options = [
-    { value: 'light' as const, label: 'Light', hint: 'Use the light theme', icon: Sun },
-    { value: 'dark' as const, label: 'Dark', hint: 'Use the dark theme', icon: Moon },
-    { value: 'system' as const, label: 'System', hint: 'Follow system theme', icon: Monitor },
-  ];
-
-  return (
-    <div className="theme-toggle" role="group" aria-label="Theme preference">
-      {options.map(option => {
-        const Icon = option.icon;
-        return (
-          <button
-            key={option.value}
-            className="theme-option"
-            type="button"
-            aria-pressed={theme === option.value}
-            aria-label={option.label}
-            title={option.hint}
-            onClick={() => onChange(option.value)}
-          >
-            <Icon aria-hidden="true" size={15} strokeWidth={1.8} />
-            <span className="theme-option__label">{option.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function Navigation({ path, onNavigate }: { path: string; onNavigate: () => void }) {
-  const normalized = normalizePath(path);
-
-  return (
-    <nav id="primary-navigation" className="sidebar__navigation" aria-label="Primary navigation">
-      <p className="sidebar__section-label">Workspace</p>
-      <ul className="sidebar__nav-list">
-        {navigation.map(item => {
-          const Icon = item.icon;
-          const active = item.href === '/'
-            ? normalized === '/' || normalized === '/reset'
-            : normalized === item.href || normalized.startsWith(`${item.href}/`);
-
-          return (
-            <li key={item.href}>
-              <a
-                className="sidebar__link"
-                href={item.href}
-                aria-label={item.label}
-                aria-current={active ? 'page' : undefined}
-                onClick={onNavigate}
-              >
-                <span className="sidebar__link-icon" aria-hidden="true">
-                  <Icon size={18} strokeWidth={1.8} />
-                </span>
-                <span className="sidebar__link-copy">
-                  <span className="sidebar__link-label">{item.label}</span>
-                  <span className="sidebar__link-description">{item.description}</span>
-                </span>
-              </a>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
-  );
-}
-
-export function Workspace({ children, path }: { children: React.ReactNode; path: string }) {
-  const isNarrow = useNarrowScreen();
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [theme, setTheme] = useTheme();
-  const normalizedPath = normalizePath(path);
-  const currentRoute = routeForPath(normalizedPath);
-
   useEffect(() => {
-    if (!isNarrow || !mobileNavOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileNavOpen(false);
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [isNarrow, mobileNavOpen]);
-
+    if (!open) return;
+    sidebar.current?.querySelector<HTMLElement>('a, button')?.focus();
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', close);
+    return () => { window.removeEventListener('keydown', close); menuButton.current?.focus(); };
+  }, [open]);
+  const report = (error: unknown) => setError(error instanceof Error ? error.message : 'Request failed.');
+  const linkGoogle = async () => {
+    if (linkBusy.current || !boundary.isCurrent()) return;
+    linkBusy.current = true;
+    try {
+      const result = await api.linkGoogle();
+      if (mounted.current && boundary.isCurrent()) location.assign(result.url);
+    } catch (error) {
+      if (mounted.current && boundary.isCurrent()) report(error);
+    } finally { linkBusy.current = false; }
+  };
+  const signOut = async () => {
+    if (signOutBusy.current || !boundary.isCurrent()) return;
+    signOutBusy.current = true;
+    clear();
+    const generation = currentSessionGeneration();
+    try {
+      await api.auth('sign-out', {});
+      if (generation !== currentSessionGeneration()) return;
+      localStorage.setItem('portal:session-change', String(Date.now()));
+      void refresh();
+    } catch (error) {
+      if (generation !== currentSessionGeneration()) return;
+      report(error);
+      void refresh();
+    } finally { signOutBusy.current = false; }
+  };
+  const privateProps = { inert: checking, 'aria-busy': checking, style: checking ? { visibility: 'hidden' as const } : undefined };
+  const navigation = (items: typeof links) => items.map(({ href, label, icon: Icon }) => (
+    <a key={href} href={href} aria-current={path === href ? 'page' : undefined} onClick={() => setOpen(false)} className={`flex items-center gap-3 rounded px-4 py-2 hover:bg-white/10 ${path === href ? 'bg-panel-selected hover:brightness-110' : ''}`}>
+      <Icon size={18} aria-hidden="true" />{label}
+    </a>
+  ));
   return (
-    <div className="app-frame" data-route={normalizedPath}>
-      <a className="skip-link" href="#workspace-content">Skip to workspace</a>
-
-      {isNarrow && mobileNavOpen && (
-        <button
-          className="sidebar__backdrop"
-          type="button"
-          aria-label="Close navigation"
-          onClick={() => setMobileNavOpen(false)}
-        />
-      )}
-
-      <aside
-        className={`app-sidebar ${mobileNavOpen ? 'is-mobile-open' : 'is-mobile-collapsed'}`}
-        aria-label="Application navigation"
-      >
-        <div className="sidebar__sheet-head">
-          <span className="sidebar__sheet-grab" aria-hidden="true" />
-          <button
-            className="sidebar__sheet-toggle"
-            type="button"
-            aria-controls="primary-navigation"
-            aria-expanded={mobileNavOpen}
-            onClick={() => setMobileNavOpen(open => !open)}
-          >
-            {mobileNavOpen ? <X aria-hidden="true" size={17} /> : <Menu aria-hidden="true" size={17} />}
-            <span>{mobileNavOpen ? 'Close navigation' : 'Open navigation'}</span>
-          </button>
-        </div>
-
-        <div className="sidebar__body">
-          <div className="sidebar__brand">
-            <span className="sidebar__brand-mark" aria-hidden="true">
-              <PanelLeft size={19} strokeWidth={1.8} />
-            </span>
-            <span className="sidebar__brand-copy">
-              <span className="sidebar__brand-name">Kips AI</span>
-              <span className="sidebar__brand-caption">API console</span>
-            </span>
+    <div className="min-h-dvh md:flex">
+      <a className="skip-link" href="#main">Skip to main content</a>
+      <header className="flex items-center justify-between bg-panel px-4 py-3 text-white md:hidden">
+        <strong>Kips AI</strong>
+        <button ref={menuButton} className="mobile-menu-button relative z-50 rounded p-2 hover:bg-white/10" type="button" aria-label="Open navigation" aria-expanded={open} aria-controls="primary-navigation" onClick={() => setOpen(!open)}><Menu aria-hidden="true" /></button>
+      </header>
+      {open && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setOpen(false)} aria-hidden="true" />}
+      <aside ref={sidebar} id="primary-navigation" aria-label="Application navigation" className={`app-sidebar fixed inset-y-0 left-0 z-40 h-dvh w-72 max-w-[85vw] overflow-y-auto bg-panel text-white md:sticky md:top-0 md:flex md:h-dvh md:w-72 md:shrink-0 md:flex-col ${open ? 'flex flex-col' : 'hidden'}`}>
+        <div className="hidden p-4 text-xl font-bold md:block">Kips AI</div>
+        <nav aria-label="Primary navigation" className="p-2" {...privateProps}>
+          {navigation(links)}
+          {isOwner && <><p className="px-4 pt-4 pb-1 text-sm text-white/60">Owner</p>{navigation(ownerLinks)}</>}
+        </nav>
+        <div className="mt-auto space-y-3 border-t border-white/10 p-4">
+          <div {...privateProps}>
+          <p className="break-all text-sm text-white/85">{session.user.email}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className="rounded bg-white/10 px-3 py-2 text-sm hover:bg-white/15" type="button" onClick={linkGoogle}>Link Google</button>
+            <button className="rounded bg-white/10 px-3 py-2 text-sm hover:bg-white/15" type="button" onClick={signOut}>Sign out</button>
           </div>
-
-          <Navigation path={normalizedPath} onNavigate={() => setMobileNavOpen(false)} />
-
-          <div className="sidebar__spacer" />
-          <div className="sidebar__footer">
-            <p className="sidebar__footer-label">Kips AI console</p>
-            <p className="sidebar__footer-note">Prepaid access · QRIS payments</p>
+          </div>
+          <div role="group" aria-label="Theme preference" className="flex gap-1">
+            {options.map(({ value, label, icon: Icon }) => <button key={value} type="button" aria-label={label} title={label} aria-pressed={theme === value} onClick={() => setTheme(value)} className={`rounded p-2 hover:bg-white/10 ${theme === value ? 'bg-white/15' : 'text-white/60'}`}><Icon size={16} aria-hidden="true" /></button>)}
           </div>
         </div>
       </aside>
-
-      <section className="workspace" aria-label={`${currentRoute.label} workspace`}>
-        <header className="workspace__topbar">
-          <button
-            className="mobile-menu-button"
-            type="button"
-            aria-controls="primary-navigation"
-            aria-expanded={mobileNavOpen}
-            onClick={() => setMobileNavOpen(open => !open)}
-          >
-            {mobileNavOpen ? <X aria-hidden="true" size={18} /> : <Menu aria-hidden="true" size={18} />}
-            <span className="sr-only">{mobileNavOpen ? 'Close navigation' : 'Open navigation'}</span>
-          </button>
-          <div className="workspace__context">
-            <p className="eyebrow">Kips AI workspace</p>
-            <p className="workspace__route-title" id="workspace-route-title">{currentRoute.label}</p>
-          </div>
-          <div className="workspace__actions">
-            <span className="workspace__route-path" aria-hidden="true">{normalizedPath}</span>
-            <ThemeToggle theme={theme} onChange={setTheme} />
-          </div>
-        </header>
-
-        <div className="workspace__content" id="workspace-content" tabIndex={-1}>
-          {children}
-        </div>
-      </section>
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1">
+        <div className="mx-auto w-full max-w-6xl p-4 sm:p-6" {...privateProps}>{children}</div>
+      </main>
     </div>
   );
 }

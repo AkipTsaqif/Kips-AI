@@ -43,3 +43,21 @@ test('owner claims do not remain visible after stale session revalidation', asyn
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(page.getByText('private-receipt')).toHaveCount(0);
 });
+
+test('mobile claim details and warning stack without overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
+    if (path === '/api/owner/payments/claims') return route.fulfill({ json: { items: [{ orderId: 'order-1', userId: 'customer-1', amountIdr: 10000, credits: '5', claimedAt: '2025-01-01T00:00:00Z', payerReference: 'payer-receipt-1' }], nextCursor: null } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/payments');
+  const summary = page.getByTestId('claim-order-1').locator('.claim-summary');
+  await expect(summary).toContainText('payer-receipt-1');
+  const details = await summary.locator(':scope > :first-child').boundingBox();
+  const warning = await summary.locator(':scope > :nth-child(2)').boundingBox();
+  expect(details).not.toBeNull(); expect(warning).not.toBeNull();
+  expect(warning!.y).toBeGreaterThanOrEqual(details!.y + details!.height);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -31,7 +31,7 @@ test('session expiry clears private data without focus and ignores late response
   });
 
   await page.goto('/');
-  await expect(page.getByText('alice@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await page.getByRole('button', { name: 'Create key' }).click();
   await expect(page.getByText('revealed-secret', { exact: true })).toBeVisible();
 

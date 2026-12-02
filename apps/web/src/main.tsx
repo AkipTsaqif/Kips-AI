@@ -5,7 +5,8 @@ import '@fontsource/pt-sans/latin-700.css';
 import '@fontsource/pt-sans/latin-400-italic.css';
 import '@fontsource/pt-sans-narrow/latin-400.css';
 import '@fontsource/pt-sans-narrow/latin-700.css';
-import './styles.css';
+import './globals.css';
+import './legacy.css';
 import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
 import { usePortalSession } from './usePortalSession.js';
@@ -41,8 +42,8 @@ function App() {
       : <Auth onLogin={onLogin} />}</div>;
   }
   const account = { ...portal, session: portal.session };
-  return <div onClick={navigate}><Workspace key={account.session.user.id} path={path}>
-    {path === '/owner/pricing' ? <div inert={portal.checking} style={portal.checking ? {visibility:'hidden'} : undefined}><OwnerPricing /></div>
+  return <div onClick={navigate}><Workspace key={account.session.user.id} path={path} {...account}>
+    {path === '/owner/pricing' ? <OwnerPricing />
       : path === '/owner/payments' ? <OwnerPayments {...account} /> : <CustomerPortal {...account} />}
   </Workspace></div>;
 }

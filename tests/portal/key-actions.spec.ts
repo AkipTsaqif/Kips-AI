@@ -38,7 +38,7 @@ test('coalesces rapid create clicks and allows a failed create to be retried', a
   });
 
   await page.goto('/');
-  await expect(page.getByText('alice@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   const keysSection = page.getByRole('heading', { name: 'API keys', exact: true }).locator('..');
   const create = keysSection.getByRole('button', { name: 'Create key', exact: true });
 
@@ -92,7 +92,7 @@ test('coalesces rapid revoke clicks and allows a failed revoke to be retried', a
   });
 
   await page.goto('/');
-  await expect(page.getByText('alice@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   const keysSection = page.getByRole('heading', { name: 'API keys', exact: true }).locator('..');
   const row = keysSection.locator('li').filter({ hasText: 'key-a' }).first();
   await expect(row).toContainText('Active');
@@ -139,14 +139,14 @@ test('does not reveal a late create response from the previous account', async (
   });
 
   await page.goto('/');
-  await expect(page.getByText('alice@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await page.getByRole('button', { name: 'Create key', exact: true }).click();
   await expect.poll(() => createRequests).toBe(1);
 
   const lateCreate = page.waitForResponse(response => response.url().endsWith('/api/keys') && response.request().method() === 'POST');
   user = 'bob';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('bob@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await expect(page.getByText('bob-key', { exact: true })).toBeVisible();
   await expect(page.getByText('alice-secret', { exact: true })).toHaveCount(0);
 

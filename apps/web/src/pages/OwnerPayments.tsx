@@ -182,8 +182,8 @@ function Claims({ boundary }: { boundary: SessionBoundary }) {
   </section>;
 }
 
-export function OwnerPayments({session, error, setError, refresh, checking, clear, boundary}: VerifiedPortal) {
-  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="shell mx-auto w-full max-w-6xl space-y-5 p-4 text-neutral-950 dark:text-neutral-50 sm:p-6 lg:p-8">
+export function OwnerPayments({session, error, checking, boundary}: VerifiedPortal) {
+  return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="legacy-content shell mx-auto w-full max-w-6xl space-y-5 p-4 text-neutral-950 dark:text-neutral-50 sm:p-6 lg:p-8">
     <header className="workspace-header flex flex-col gap-4 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-none sm:flex-row sm:items-start sm:justify-between sm:p-5">
       <div>
         <p className="eyebrow mb-1 text-xs font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">Owner workspace / payments</p>
@@ -192,7 +192,6 @@ export function OwnerPayments({session, error, setError, refresh, checking, clea
       </div>
       <div className="flex flex-col items-start gap-2 text-sm sm:items-end">
         <p className="text-neutral-600 dark:text-neutral-400">Signed in as <span className="font-semibold text-neutral-900 dark:text-neutral-100">{session.user.email}</span></p>
-        <button type="button" onClick={async () => { try { clear(); await api.auth('sign-out', {}); localStorage.setItem('portal:session-change', String(Date.now())); void refresh(); } catch (error) { setError(message(error)); void refresh(); } }}>Sign out</button>
       </div>
       {error && <p role="alert" className="basis-full rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{error}</p>}
     </header>

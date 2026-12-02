@@ -19,7 +19,7 @@ test('mobile portal shows unknown usage and only shows a valid pending QR', asyn
     await route.fulfill({ json: data });
   });
   await page.goto('/');
-  await expect(page.getByText('alice@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('alice@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await expect(page.getByText('Unavailable', { exact: true }).first()).toBeVisible();
   await expect(page.locator('dd').nth(2)).toHaveText('0');
   await page.getByRole('button', { name: '10,000 IDR' }).click();
@@ -46,7 +46,7 @@ test('session revalidation removes the previous account and its revealed key', a
   await page.goto('/'); await page.getByRole('button', { name: 'Create key' }).click();
   await expect(page.getByText('secret-a')).toBeVisible();
   user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('bob@example.test', { exact: false })).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click();
   await expect(page.getByText('secret-a')).toHaveCount(0); await expect(page.getByText('123', { exact: true })).toHaveCount(0);
   user = null; await page.evaluate(() => window.dispatchEvent(new Event('portal:unauthorized')));
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -67,7 +67,7 @@ test('reset token takes precedence over a signed-in session', async ({ page }) =
   await page.goto('/reset?token=synthetic');
   await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible();
   await page.getByLabel('Password').fill('new-password'); await page.getByRole('button', { name: 'Reset password' }).click();
-  await expect(page.getByText('a@example.test', { exact: false })).toBeVisible(); expect(resets).toBe(1);
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('a@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click(); expect(resets).toBe(1);
 });
 
 test('pending history reopens the selected order and owner navigation works', async ({ page }) => {
@@ -76,6 +76,7 @@ test('pending history reopens the selected order and owner navigation works', as
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'a', email: 'a@example.test' } } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'a', email: 'a@example.test', isOwner: true, models: ['fixture-enabled'] } });
     if (path === '/api/keys' || path === '/api/owner/prices') return route.fulfill({ json: [] });
     if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
     if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
@@ -86,6 +87,7 @@ test('pending history reopens the selected order and owner navigation works', as
   await page.goto('/'); await page.getByRole('button', { name: 'Open payment' }).click();
   await expect(page.getByText('Payment pending-1:', { exact: false })).toBeVisible();
   await expect(page.locator('svg[role="img"]')).toBeVisible();
+  await page.locator('.mobile-menu-button').click();
   await page.getByRole('link', { name: 'Owner pricing' }).click();
   await expect(page.getByRole('heading', { name: 'Owner pricing' })).toBeVisible();
 });
@@ -224,7 +226,7 @@ test('an order response from the previous account cannot affect the new account'
   });
   await page.goto('/'); await page.getByRole('button', { name: '10,000 IDR' }).click(); await page.getByRole('button', { name: 'Get quote' }).click(); await page.getByRole('button', { name: 'Create payment' }).click();
   await expect.poll(() => creates).toBe(1); user = 'bob'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('bob@example.test', { exact: false })).toBeVisible(); await expect(page.getByText('Available credits: 222')).toBeVisible();
+  await page.locator('.mobile-menu-button').click(); await expect(page.locator('.app-sidebar').getByText('bob@example.test', { exact: true })).toBeVisible(); await page.locator('.mobile-menu-button').click(); await expect(page.getByText('Available credits: 222')).toBeVisible();
   const bobBalanceRequests = balanceRequests.filter(account => account === 'bob').length;
   const lateResponse = page.waitForResponse(response => response.url().endsWith('/api/payments/orders') && response.request().method() === 'POST');
   release(); await (await lateResponse).finished(); await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
