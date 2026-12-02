@@ -10,7 +10,9 @@ import './legacy.css';
 import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
 import { usePortalSession } from './usePortalSession.js';
-import { Auth, CustomerPortal } from './pages/CustomerPortal.js';
+import { CustomerPortal } from './pages/CustomerPortal.js';
+import { Auth } from './pages/Auth.js';
+import { Button } from './ui/button.js';
 import { Workspace } from './Workspace.js';
 
 import { isPortalRoute } from './routes.js';
@@ -38,7 +40,7 @@ function App() {
   if (!portal.session || reset) {
     const onLogin = () => { setPath(location.pathname); localStorage.setItem('portal:session-change', String(Date.now())); void portal.refresh(); };
     return <div className="workspace__content guest-layout">{portal.session === undefined && !reset
-      ? <main className="auth-screen"><div role="status">{portal.error || 'Checking session...'}{portal.error && <button onClick={portal.refresh}>Retry</button>}</div></main>
+      ? <main className="grid min-h-dvh place-items-center bg-background p-6"><div role="status">{portal.error || 'Checking session...'}{portal.error && <Button className="ml-3" onClick={portal.refresh}>Retry</Button>}</div></main>
       : <Auth onLogin={onLogin} />}</div>;
   }
   const account = { ...portal, session: portal.session };

@@ -229,7 +229,7 @@
 }
 
 /* Neutral controls are scoped to the workspace; the navy panel has its own recipe. */
-:is(.legacy-content, .auth-screen) :where(button:not([data-slot])) {
+.legacy-content :where(button:not([data-slot])) {
   min-height: 40px;
   border: 1px solid var(--primary);
   border-radius: 6px;
@@ -242,16 +242,16 @@
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
 }
 
-:is(.legacy-content, .auth-screen) :where(button:not([data-slot])):hover:not(:disabled) {
+.legacy-content :where(button:not([data-slot])):hover:not(:disabled) {
   border-color: var(--foreground);
   background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
 
-:is(.legacy-content, .auth-screen) :where(button:not([data-slot])):disabled {
+.legacy-content :where(button:not([data-slot])):disabled {
   opacity: 0.5;
 }
 
-:is(.legacy-content, .auth-screen) :where(input:not([data-slot])) {
+.legacy-content :where(input:not([data-slot])) {
   width: 100%;
   min-height: 40px;
   border: 1px solid var(--input);
@@ -261,12 +261,12 @@
   padding: 8px 10px;
 }
 
-:is(.legacy-content, .auth-screen) :where(input:not([data-slot]))::placeholder {
+.legacy-content :where(input:not([data-slot]))::placeholder {
   color: var(--muted-foreground);
   opacity: 1;
 }
 
-:is(.legacy-content, .auth-screen) :where(label:not([data-slot])) {
+.legacy-content :where(label:not([data-slot])) {
   display: grid;
   gap: 6px;
   color: var(--foreground);
@@ -274,66 +274,30 @@
   font-weight: 700;
 }
 
-:is(.legacy-content, .auth-screen) :where(fieldset:not([data-slot])) {
+.legacy-content :where(fieldset:not([data-slot])) {
   min-width: 0;
 }
 
-:is(.legacy-content, .auth-screen) :where(code:not([data-slot])) {
+.legacy-content :where(code:not([data-slot])) {
   font-family: 'PT Sans Narrow', 'Arial Narrow', monospace;
   font-size: 0.95em;
 }
 
-:is(.legacy-content, .auth-screen) :where(button:not([data-slot]), input:not([data-slot])):focus-visible {
+.legacy-content :where(button:not([data-slot]), input:not([data-slot])):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
 
 
 
-:is(.legacy-content, .auth-screen) :where(input:not([data-slot])):focus-visible {
+.legacy-content :where(input:not([data-slot])):focus-visible {
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 20%, transparent);
   outline: none;
 }
 
 /* Auth is deliberately quieter than the operational cards, but still feels like the same tool. */
-.auth-screen {
-  display: grid;
-  min-height: min(680px, calc(100dvh - 156px));
-  place-items: center;
-  padding: 24px 0;
-}
 
-.auth-card {
-  width: min(100%, 440px);
-  padding: clamp(24px, 5vw, 40px);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--workspace-raised);
-  box-shadow: 0 18px 48px var(--workspace-shadow);
-}
-
-.auth-card h1:not([data-slot]) {
-  margin-bottom: 8px;
-}
-
-.auth-card h2:not([data-slot]) {
-  margin-bottom: 24px;
-}
-
-.auth-card form:not([data-slot]) {
-  display: grid;
-  gap: 14px;
-}
-
-.auth-card nav:not([data-slot]) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
 
 
 

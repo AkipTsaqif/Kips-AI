@@ -10,7 +10,7 @@ test('owner price survives reload and customer cannot edit', async ({ browser })
     await ownerPage.goto('/owner/pricing');
     await ownerPage.getByLabel('Email').fill('owner@local.invalid');
     await ownerPage.getByLabel('Password').fill(password);
-    await ownerPage.getByRole('button', { name: 'Sign in' }).click();
+    await ownerPage.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(ownerPage.getByRole('status')).toHaveText('');
     await ownerPage.getByLabel('Multiplier').fill('7.125');
     await ownerPage.getByRole('button', { name: 'Save' }).click();
@@ -22,7 +22,7 @@ test('owner price survives reload and customer cannot edit', async ({ browser })
     await customerPage.goto('/owner/pricing');
     await customerPage.getByLabel('Email').fill('customer@local.invalid');
     await customerPage.getByLabel('Password').fill(password);
-    await customerPage.getByRole('button', { name: 'Sign in' }).click();
+    await customerPage.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(customerPage.getByRole('status')).toHaveText('A verified owner session is required.');
     await customerPage.getByLabel('Multiplier').fill('9.25');
     await customerPage.getByRole('button', { name: 'Save' }).click();

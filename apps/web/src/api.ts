@@ -12,12 +12,14 @@ export type OwnerPaymentClaims = { items: OwnerPaymentClaim[]; nextCursor?: stri
 export class ApiError extends Error {
   status: number;
   serverError?: string;
+  code?: string;
 
-  constructor(status: number, serverError?: string) {
+  constructor(status: number, serverError?: string, code?: string) {
     super(`Request failed (${status}). Please try again.`);
     this.name = 'ApiError';
     this.status = status;
     this.serverError = serverError;
+    this.code = code;
   }
 }
 
@@ -40,15 +42,17 @@ async function request<T>(path: string, method = 'GET', body?: object): Promise<
   }
   if (!response.ok) {
     let serverError: string | undefined;
+    let code: string | undefined;
     try {
       const body: unknown = await response.json();
       if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
         serverError = body.error;
       }
+      if (body && typeof body === 'object' && 'code' in body && typeof body.code === 'string') code = body.code;
     } catch {
       // Error responses need not contain JSON.
     }
-    throw new ApiError(response.status, serverError);
+    throw new ApiError(response.status, serverError, code);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

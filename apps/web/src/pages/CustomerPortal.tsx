@@ -9,28 +9,6 @@ const date = (value: string) => new Date(value).toLocaleString();
 
 type SessionBoundary = { isCurrent(): boolean };
 
-export function Auth({ onLogin }: { onLogin: () => void }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>(new URLSearchParams(location.search).has('token') ? 'reset' : 'login');
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [name, setName] = useState(''); const [notice, setNotice] = useState('');
-  async function submit(e: React.FormEvent) {
-    e.preventDefault(); setNotice('');
-    try {
-      if (mode === 'login') { await api.auth('sign-in/email', { email, password }); setPassword(''); onLogin(); }
-      if (mode === 'register') { await api.auth('sign-up/email', { name, email, password }); setPassword(''); setNotice('Check your email to verify your account before signing in.'); }
-      if (mode === 'forgot') { await api.auth('request-password-reset', { email, redirectTo: `${location.origin}/reset` }); setNotice('If the account exists, a reset email will be sent.'); }
-      if (mode === 'reset') { await api.auth('reset-password', { token: new URLSearchParams(location.search).get('token'), newPassword: password }); setPassword(''); history.replaceState(null, '', '/'); setMode('login'); setNotice('Password reset. Sign in again.'); onLogin(); }
-    } catch (err) { setNotice(message(err)); }
-  }
-  async function google() { try { const result = await api.auth<{ url: string }>('sign-in/social', { provider: 'google', callbackURL: location.origin }); location.assign(result.url); } catch (err) { setNotice(message(err)); } }
-  return <main className="legacy-content auth-screen"><div className="auth-card"><p className="eyebrow">Account access</p><h1>{mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : mode === 'forgot' ? 'Reset password' : 'Choose a new password'}</h1><p className="auth-intro">{mode === 'login' ? 'Sign in to manage your credits, keys and API usage.' : mode === 'register' ? 'Create an account to start using the API.' : 'Recover access to your account.'}</p><form onSubmit={submit} className="stack">
-    {mode === 'register' && <label>Name<input required value={name} onChange={e => setName(e.target.value)} autoComplete="name" /></label>}
-    {mode !== 'reset' && <label>Email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label>}
-    {mode !== 'forgot' && <label>Password<input required type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>}
-    <button type="submit">{mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Reset password'}</button></form>
-    {mode === 'login' && <><button onClick={google}>Sign in with Google</button><button onClick={async () => { if (!email) { setNotice('Enter your email first.'); return; } try { await api.auth('send-verification-email', { email, callbackURL: location.origin }); setNotice('If the account needs verification, an email will be sent.'); } catch (e) { setNotice(message(e)); } }}>Resend verification email</button></>}
-    <nav aria-label="Account options">{mode !== 'login' && <button type="button" onClick={() => { setMode('login'); setNotice(''); }}>Sign in</button>}<button onClick={() => { setMode('register'); setNotice(''); }}>Create account</button><button onClick={() => { setMode('forgot'); setNotice(''); }}>Forgot password</button></nav><p role="status">{notice}</p></div></main>;
-}
-
 function Keys({ boundary }: { boundary: SessionBoundary }) {
   const [keys, setKeys] = useState<Key[]>([]); const [secret, setSecret] = useState(''); const [error, setError] = useState('');
   const alive = useRef(true); const sequence = useRef(0); const busy = useRef(false); const [pending, setPending] = useState(false);
