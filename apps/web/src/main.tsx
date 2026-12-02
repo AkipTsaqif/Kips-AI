@@ -8,11 +8,13 @@ import '@fontsource/pt-sans-narrow/latin-700.css';
 import './styles.css';
 import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
-import { CustomerPortal } from './pages/CustomerPortal.js';
+import { usePortalSession } from './usePortalSession.js';
+import { Auth, CustomerPortal } from './pages/CustomerPortal.js';
 import { Workspace } from './Workspace.js';
 
 const routes = new Set(['/', '/owner/pricing', '/owner/payments']);
 function App() {
+  const portal = usePortalSession();
   const [path, setPath] = useState(location.pathname);
   useEffect(() => {
     const sync = () => setPath(location.pathname);
@@ -31,6 +33,17 @@ function App() {
     setPath(url.pathname);
     window.scrollTo(0, 0);
   }
-  return <div onClick={navigate}><Workspace path={path}>{path === '/owner/pricing' ? <OwnerPricing /> : path === '/owner/payments' ? <OwnerPayments /> : <CustomerPortal key={path} />}</Workspace></div>;
+  const reset = location.pathname === '/reset' && new URLSearchParams(location.search).has('token');
+  if (!portal.session || reset) {
+    const onLogin = () => { setPath(location.pathname); localStorage.setItem('portal:session-change', String(Date.now())); void portal.refresh(); };
+    return <div className="workspace__content guest-layout">{portal.session === undefined && !reset
+      ? <main className="auth-screen"><div role="status">{portal.error || 'Checking session...'}{portal.error && <button onClick={portal.refresh}>Retry</button>}</div></main>
+      : <Auth onLogin={onLogin} />}</div>;
+  }
+  const account = { ...portal, session: portal.session };
+  return <div onClick={navigate}><Workspace key={account.session.user.id} path={path}>
+    {path === '/owner/pricing' ? <div inert={portal.checking} style={portal.checking ? {visibility:'hidden'} : undefined}><OwnerPricing /></div>
+      : path === '/owner/payments' ? <OwnerPayments {...account} /> : <CustomerPortal {...account} />}
+  </Workspace></div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

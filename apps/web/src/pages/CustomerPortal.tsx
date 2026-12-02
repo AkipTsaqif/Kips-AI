@@ -1,4 +1,4 @@
-import {usePortalSession} from '../usePortalSession.js';
+import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, type Call, type Key, type Order, type Page } from '../api.js';
@@ -141,10 +141,6 @@ function History({ boundary }: { boundary: SessionBoundary }) {
   return <section className="workspace-card history-card"><p className="eyebrow">Usage ledger</p><h2>Call history</h2>{calls?.items.length === 0 && <p>No model calls yet. Requests made with your API key will appear here.</p>}{calls && <><ul className="stack">{calls.items.map(call => <li className="record" key={call.requestId}><p><strong>{call.model}</strong> · {call.status} · {date(call.createdAt)}</p><dl><dt>Request ID</dt><dd>{call.requestId}</dd><dt>Input tokens</dt><dd>{unavailable(call.inputTokens)}</dd><dt>Output tokens</dt><dd>{unavailable(call.outputTokens)}</dd><dt>Multiplier</dt><dd>{unavailable(call.multiplier)}</dd><dt>Actual debit</dt><dd>{call.creditsDeducted}</dd><dt>Ledger entry ID</dt><dd>{unavailable(call.ledgerEntryId)}</dd></dl></li>)}</ul>{calls.nextCursor && <button onClick={async () => { if (busy.current || !boundary.isCurrent()) return; busy.current = true; const current = ++sequence.current; try { const next = await api.calls(calls.nextCursor!); if (boundary.isCurrent() && current === sequence.current) setCalls({ items: [...calls.items, ...next.items], nextCursor: next.nextCursor }); } catch (e) { if (boundary.isCurrent() && current === sequence.current) setError(message(e)); } finally { busy.current = false; } }}>Load more calls</button>}</>}<p role="alert">{error}</p></section>;
 }
 
-export function CustomerPortal() {
-  const {session, error, setError, refresh, checking, clear, boundary} = usePortalSession();
-  if (new URLSearchParams(location.search).has('token') && location.pathname === '/reset') return <Auth onLogin={refresh} />;
-  if (session === undefined) return <main className="shell"><p role="status">{error || 'Loading account…'}</p>{error && <button onClick={refresh}>Retry</button>}</main>;
-  if (!session) return <Auth onLogin={() => { localStorage.setItem('portal:session-change', String(Date.now())); void refresh(); }} />;
+export function CustomerPortal({session, error, setError, refresh, checking, clear, boundary}: VerifiedPortal) {
   return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="shell customer-workspace"><header className="workspace-header"><p className="eyebrow">Account overview</p><h1>Your workspace</h1><p>Signed in as {session.user.email}</p><button onClick={async () => { try { clear(); await api.auth('sign-out', {}); localStorage.setItem('portal:session-change', String(Date.now())); void refresh(); } catch (e) { setError(message(e)); void refresh(); } }}>Sign out</button><button onClick={async () => { try { const result = await api.auth<{ url: string }>('link-social', { provider: 'google', callbackURL: location.origin }); location.assign(result.url); } catch (e) { setError(message(e)); } }}>Link Google account</button><p role="alert">{error}</p></header><Payments boundary={boundary} /><Keys boundary={boundary} /><History boundary={boundary} /></main>;
 }

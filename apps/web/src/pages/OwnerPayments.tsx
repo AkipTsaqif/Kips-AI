@@ -1,5 +1,4 @@
-import { Auth as OwnerAuth } from './CustomerPortal.js';
-import {usePortalSession} from '../usePortalSession.js';
+import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { api, type OwnerPaymentClaim, type OwnerPaymentClaims } from '../api.js';
 
@@ -183,10 +182,7 @@ function Claims({ boundary }: { boundary: SessionBoundary }) {
   </section>;
 }
 
-export function OwnerPayments() {
-  const {session, error, setError, refresh, checking, clear, boundary} = usePortalSession();
-  if (session === undefined) return <main className="shell mx-auto w-full max-w-6xl space-y-5 p-4 sm:p-6 lg:p-8"><p role="status" className="rounded-lg border border-neutral-200 bg-white p-4 text-sm text-neutral-600 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:shadow-none">{error || 'Loading account…'}</p>{error && <button onClick={refresh}>Retry</button>}</main>;
-  if (!session) return <OwnerAuth onLogin={refresh} />;
+export function OwnerPayments({session, error, setError, refresh, checking, clear, boundary}: VerifiedPortal) {
   return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? {visibility: 'hidden'} : undefined} className="shell mx-auto w-full max-w-6xl space-y-5 p-4 text-neutral-950 dark:text-neutral-50 sm:p-6 lg:p-8">
     <header className="workspace-header flex flex-col gap-4 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-none sm:flex-row sm:items-start sm:justify-between sm:p-5">
       <div>

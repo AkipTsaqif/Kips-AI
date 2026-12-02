@@ -1252,3 +1252,7 @@ textarea:disabled {
 .customer-workspace .workspace-card > h3 { margin-top:20px; }
 .customer-workspace header button { margin:4px 6px 0 0; }
 @media(min-width:1180px){ .customer-workspace { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr); align-items:start; } .customer-workspace > header,.customer-workspace > .history-card { grid-column:1/-1; } }
+
+/* Public authentication does not reserve space for either workspace navigation. */
+.guest-layout { min-height:100dvh; padding:16px; }
+.guest-layout .auth-screen { min-height:calc(100dvh - 32px); }

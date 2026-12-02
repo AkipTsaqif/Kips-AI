@@ -7,8 +7,7 @@ test('owner price survives reload and customer cannot edit', async ({ browser })
   const customer = await browser.newContext();
   try {
     const ownerPage = await owner.newPage();
-    await ownerPage.goto('/');
-    await ownerPage.getByRole('link', { name: 'Owner pricing' }).click();
+    await ownerPage.goto('/owner/pricing');
     await ownerPage.getByLabel('Email').fill('owner@local.invalid');
     await ownerPage.getByLabel('Password').fill(password);
     await ownerPage.getByRole('button', { name: 'Sign in' }).click();

@@ -45,3 +45,5 @@ export function usePortalSession() {
   const id = epoch.current;
   return { session, checking, error, setError, refresh: () => refresh(), clear, boundary: { isCurrent: () => epoch.current === id } };
 }
+
+export type VerifiedPortal = ReturnType<typeof usePortalSession> & { session: NonNullable<Session> };

@@ -13,12 +13,9 @@ function formatDate(value: string) {
 export function OwnerPricing() {
   const [prices, setPrices] = useState<Price[]>([]);
   const [multiplier, setMultiplier] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
   const [access, setAccess] = useState<AccessState>('checking');
   const [loading, setLoading] = useState(true);
-  const [authPending, setAuthPending] = useState(false);
   const [savePending, setSavePending] = useState(false);
   const sequence = useRef(0);
 
@@ -57,31 +54,6 @@ export function OwnerPricing() {
     return () => { sequence.current++; };
   }, []);
 
-  async function signIn(event: FormEvent) {
-    event.preventDefault();
-    if (authPending) return;
-    setAuthPending(true);
-    setMessage('');
-    try {
-      const response = await fetch('/api/auth/sign-in/email', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!response.ok) {
-        setMessage('Sign-in failed.');
-        return;
-      }
-      setPassword('');
-      await load();
-    } catch {
-      setMessage('Sign-in failed.');
-    } finally {
-      setAuthPending(false);
-    }
-  }
-
   async function save(event: FormEvent) {
     event.preventDefault();
     if (savePending) return;
@@ -119,19 +91,7 @@ export function OwnerPricing() {
       <span className="w-fit rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-1 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">{accessLabel}</span>
     </div>
 
-    <section className="workspace-card rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-none sm:p-5">
-      <div className="mb-4">
-        <p className="eyebrow mb-1 text-xs font-bold uppercase tracking-[0.08em] text-neutral-500 dark:text-neutral-400">Access</p>
-        <h2 className="text-lg font-bold">Owner sign-in</h2>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">A verified owner account is required to read or publish pricing versions.</p>
-      </div>
-      <form onSubmit={signIn} className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" aria-busy={authPending}>
-        <label className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Email<input aria-label="Email" className="mt-1 border-neutral-300 bg-white text-neutral-950 placeholder:text-neutral-400 focus-visible:ring-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500 dark:focus-visible:ring-neutral-200" type="email" value={email} onChange={event => setEmail(event.target.value)} required autoComplete="email" /></label>
-        <label className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">Password<input aria-label="Password" className="mt-1 border-neutral-300 bg-white text-neutral-950 placeholder:text-neutral-400 focus-visible:ring-neutral-900 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500 dark:focus-visible:ring-neutral-200" type="password" value={password} onChange={event => setPassword(event.target.value)} required autoComplete="current-password" /></label>
-        <button className="md:mb-0" type="submit" disabled={authPending}>{authPending ? 'Signing in…' : 'Sign in'}</button>
-      </form>
-      <p role="status" aria-live="polite" className={`mt-3 min-h-5 text-sm ${message ? 'text-neutral-700 dark:text-neutral-300' : 'text-transparent'}`}>{message}</p>
-    </section>
+    <p role="status" aria-live="polite">{message}</p>
 
     <section className="workspace-card rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-none sm:p-5">
       <div className="mb-4">
