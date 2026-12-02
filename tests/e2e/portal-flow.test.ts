@@ -1,3 +1,4 @@
+import { isPortalRoute } from '../../apps/web/src/routes.js';
 import assert from 'node:assert/strict';
 import { request as httpRequest, createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -300,7 +301,7 @@ function proxyApi(request: IncomingMessage, response: ServerResponse, targetOrig
 }
 
 async function serveAsset(root: string, path: string, response: ServerResponse) {
-  const file = path === '/' || path === '/reset' || path === '/owner/pricing' || path === '/owner/payments'
+  const file = isPortalRoute(path)
     ? join(root, 'index.html')
     : path.startsWith('/assets/') ? join(root, normalize(path.slice(1))) : null;
   if (!file || !normalize(file).startsWith(normalize(root))) { response.writeHead(404); response.end(); return; }

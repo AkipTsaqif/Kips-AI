@@ -12,7 +12,7 @@ import { usePortalSession } from './usePortalSession.js';
 import { Auth, CustomerPortal } from './pages/CustomerPortal.js';
 import { Workspace } from './Workspace.js';
 
-const routes = new Set(['/', '/owner/pricing', '/owner/payments']);
+import { isPortalRoute } from './routes.js';
 function App() {
   const portal = usePortalSession();
   const [path, setPath] = useState(location.pathname);
@@ -26,7 +26,7 @@ function App() {
     const a = event.target instanceof Element ? event.target.closest('a[href]') : null;
     if (!(a instanceof HTMLAnchorElement) || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
     const url = new URL(a.href);
-    if (url.origin !== location.origin || !routes.has(url.pathname) || url.search || url.hash) return;
+    if (url.origin !== location.origin || (!isPortalRoute(url.pathname) || url.pathname === '/reset') || url.search || url.hash) return;
     event.preventDefault();
     if (location.href === url.href) return;
     history.pushState(null, '', url.pathname);

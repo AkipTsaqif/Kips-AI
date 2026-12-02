@@ -1,3 +1,4 @@
+import { isPortalRoute } from '../../apps/web/src/routes.js';
 import { test as base } from '@playwright/test';
 import { createServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
@@ -16,7 +17,7 @@ export const test = base.extend<{}, { portalURL: string }>({
       const path = new URL(req.url!, 'http://localhost').pathname;
       const asset = assets.get(path);
       if (asset) { res.setHeader('content-type', asset.type); res.end(asset.bytes); }
-      else if (path === '/' || path === '/reset' || path === '/owner/pricing' || path === '/owner/payments') { res.setHeader('content-type', 'text/html'); res.end(html); }
+      else if (isPortalRoute(path)) { res.setHeader('content-type', 'text/html'); res.end(html); }
       else { res.writeHead(404); res.end(); }
     });
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });

@@ -1,5 +1,6 @@
 // Local rehearsal only. The production server is intentionally a separate entrypoint.
 import pg from 'pg';
+import { PORTAL_ROUTES } from '../../apps/web/src/routes.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { createApp } from '../../apps/api/src/app.js';
 import { createAuth } from '../../apps/api/src/auth/auth.js';
@@ -68,7 +69,7 @@ export async function startLocalPortal(options: LocalOptions) {
       if (req.headers.host !== url.host) return reply.code(403).send({error:'Use the printed loopback URL'});
       if (['/api/auth/sign-in/social','/api/auth/link-social'].includes(req.url.split('?')[0])) return reply.code(503).send({error:'Google login is disabled in local rehearsal'});
     });
-    for (const path of ['/','/owner/pricing','/owner/payments','/reset']) app.get(path, (_r,reply) => reply.type('text/html; charset=utf-8').send(html));
+    for (const path of PORTAL_ROUTES) app.get(path, (_r,reply) => reply.type('text/html; charset=utf-8').send(html));
     for (const name of assets) {
       if (!/^[\w.-]+\.(js|css|woff2?)$/.test(name)) continue;
       const bytes = await readFile(new URL(`assets/${name}`,web));
