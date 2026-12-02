@@ -12,6 +12,63 @@ The user approved a **full restructure**, not a bug-only pass.
 The sections below this update record the original handoff and its historical state. Their
 proposals, open decisions, and verification notes do not describe the current status.
 
+### Round G (2026-12-02)
+
+The user reported that the Model dropdown still did not open in real Firefox and that bank
+apps refused the QRIS. Headless tests did not reproduce the native select issue, so G1
+replaced it with a shadcn Radix Select. Chromium and Firefox tests cover mouse and keyboard
+use. The select closes during a session check. Real Firefox still needs user confirmation.
+
+The QRIS generator produces valid EMV data, but local scripts used a synthetic merchant
+template. Banks cannot accept that demo QR. G2 adds migration `008_merchant_qris` and owner
+`GET` and `POST /api/owner/merchant-qris` endpoints. New orders read the template through the
+transaction client; existing orders keep their payload. Local bootstrap upgrades v7 to v8.
+Owner payments has a **Payment QR code** card for pasted text or an image decoded in the
+browser with `jsqr` 1.4.0. It warns when the demo QR is in use. `test:merchant-qris` covers
+the merchant QRIS changes.
+
+Commits:
+
+- `6cc4f6f` fix(portal): use shadcn Radix select for the owner model picker
+- `5ab4773` feat(payments): let the owner set the real ShopeePay static QRIS
+
+#### How to use your real QRIS
+
+1. Sign in as owner and open **Owner payments** → **Payment QR code**.
+2. Paste the QRIS text or upload a photo or screenshot of your ShopeePay static merchant QR.
+   Never paste a dynamic QR that already contains an amount.
+3. Select **Save QR code**. As a customer, create a small top-up, such as Rp 1,000, and scan
+   it with a bank app.
+
+Local scripts start in demo mode on every fresh disposable database. `npm run local:pricing`
+removes its database on exit, so set the QRIS again on each run. `npm run local` with a
+persistent database keeps it.
+
+#### Round G verification
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | Pass |
+| `npm run build` | Pass (bundle and directive warnings) |
+| `test:portal:client` | 20/20 |
+| `test:portal:browser` | 69/69 |
+| `test:portal:firefox` | 1/1 |
+| `test:dev:smoke` | 1/1 |
+| `test:dev:firefox` | 1/1 |
+| `test:portal:integrated` | 1/1 |
+| `test:browser:pricing` | 1/1 |
+| `test:identity` | 5/5 |
+| `test:topup-rate` | 2/2 |
+| `test:merchant-qris` | 2/2 |
+| `test:manual` | 5/5 across three suites |
+| `test:reconciliation` | 3/3 |
+| `test:customer-flow` | 1/1 |
+| `test:contract` | 10/10 |
+| `test:billing` | 4/4 across two suites |
+| `test:gateway` | 15/15 across two suites |
+| `test:payments` | 6/7; known pre-existing missing `billing_reservation.outcome` column failure |
+| Screenshot harness | 4/4 |
+
 ### Follow-up round (2026-12-02)
 
 The user reported that owner payments stayed on loading in dev mode and that the Model select
