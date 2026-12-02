@@ -1,6 +1,7 @@
 import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { api, type OwnerPaymentClaim, type OwnerPaymentClaims } from '../api.js';
+import { api, type OwnerPaymentClaim } from '../api.js';
+import { usePaged } from '../hooks/usePaged.js';
 import { formatCredits, formatDate, formatIdr } from '../format.js';
 import { Button, Card, CopyButton, Field, Notice, PageHeader, StatusBadge } from '../ui/index.js';
 
@@ -94,80 +95,28 @@ function ClaimRow({ claim, boundary, onApproved }: ClaimRowProps) {
 }
 
 function Claims({ boundary }: { boundary: SessionBoundary }) {
-  const [claims, setClaims] = useState<OwnerPaymentClaims>();
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
-  const busy = useRef(false);
-  const active = useRef(true);
-  const sequence = useRef(0);
-
-  async function load(reset = true) {
-    if (busy.current || !boundary.isCurrent()) return;
-    busy.current = true;
-    const current = ++sequence.current;
-    if (reset) setLoading(true);
-    setPending(true);
-    setError('');
-    try {
-      const result = await api.ownerClaims();
-      if (boundary.isCurrent() && current === sequence.current) setClaims(result);
-    } catch (error) {
-      if (boundary.isCurrent() && current === sequence.current) {
-        setClaims(undefined);
-        setError(message(error));
-      }
-    } finally {
-      busy.current = false;
-      if (boundary.isCurrent() && current === sequence.current) {
-        setPending(false);
-        if (reset) setLoading(false);
-      }
-    }
-  }
-
-  async function loadMore() {
-    if (busy.current || !boundary.isCurrent() || !claims?.nextCursor) return;
-    busy.current = true;
-    const current = ++sequence.current;
-    setPending(true);
-    setError('');
-    try {
-      const next = await api.ownerClaims(claims.nextCursor);
-      if (boundary.isCurrent() && current === sequence.current) {
-        setClaims({ items: [...claims.items, ...next.items], nextCursor: next.nextCursor });
-      }
-    } catch (error) {
-      if (boundary.isCurrent() && current === sequence.current) setError(message(error));
-    } finally {
-      busy.current = false;
-      if (boundary.isCurrent() && current === sequence.current) setPending(false);
-    }
-  }
-
-  useEffect(() => {
-    active.current = true;
-    void load();
-    return () => { active.current = false; sequence.current++; };
-  }, []);
+  const { items: claims, nextCursor, loading, error, failedAppend, reload, loadMore, updateItems } = usePaged(boundary, async cursor => {
+    const page = await api.ownerClaims(cursor);
+    return { ...page, nextCursor: page.nextCursor ?? null };
+  }, true);
 
   function approved(orderId: string) {
     if (!boundary.isCurrent()) return;
-    setClaims(previous => previous && { ...previous, items: previous.items.filter(claim => claim.orderId !== orderId) });
+    updateItems(previous => previous.filter(claim => claim.orderId !== orderId));
   }
 
-  return <section className="space-y-4" aria-busy={loading || pending}>
+  return <section className="space-y-4" aria-busy={loading}>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-xl font-bold">Manual ShopeePay claims</h2>
       <div className="flex flex-wrap items-center gap-3">
-        {claims && !loading && <span className="text-sm text-muted-foreground">{claims.items.length} awaiting review</span>}
-        <Button variant="outline" onClick={() => void load()} disabled={pending}>{pending ? 'Refreshing…' : 'Refresh claims'}</Button>
+        {!loading && (!error || failedAppend) && <span className="text-sm text-muted-foreground">{claims.length} awaiting review</span>}
+        <Button variant="outline" onClick={() => void reload()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh claims'}</Button>
       </div>
     </div>
     {loading && <p role="status">Loading claims…</p>}
-    {!loading && claims && claims.items.length === 0 && <p>Queue is clear. No claims are waiting for review.</p>}
-    {claims && claims.items.length > 0 && <ul className="space-y-4" aria-label="Payment claims awaiting review">{claims.items.map(claim => <ClaimRow key={claim.orderId} claim={claim} boundary={boundary} onApproved={approved} />)}</ul>}
-    {claims?.nextCursor && <Button variant="outline" onClick={() => void loadMore()} disabled={pending}>{pending ? 'Loading…' : 'Load more claims'}</Button>}
+    {!loading && !error && claims.length === 0 && <p>Queue is clear. No claims are waiting for review.</p>}
+    {claims.length > 0 && <ul className="space-y-4" aria-label="Payment claims awaiting review">{claims.map(claim => <ClaimRow key={claim.orderId} claim={claim} boundary={boundary} onApproved={approved} />)}</ul>}
+    {nextCursor && <Button variant="outline" onClick={() => void loadMore()} disabled={loading}>{loading ? 'Loading…' : 'Load more claims'}</Button>}
     {error && <Notice variant="error">{error}</Notice>}
   </section>;
 }

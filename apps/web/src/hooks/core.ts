@@ -34,7 +34,7 @@ export function createGuard(isMounted: () => boolean, getBoundary: () => Boundar
   };
 }
 
-export function createPaged<T>(isMounted: () => boolean, getBoundary: () => Boundary, fetchPage: (cursor?: string) => Promise<Page<T>>, apply: (page: Page<T>, append: boolean) => void, setLoading: (value: boolean) => void, setError: (value: string) => void) {
+export function createPaged<T>(isMounted: () => boolean, getBoundary: () => Boundary, fetchPage: (cursor?: string) => Promise<Page<T>>, apply: (page: Page<T>, append: boolean) => void, setLoading: (value: boolean) => void, setError: (value: string) => void, clearOnReloadError = false, onFailure?: (append: boolean) => void) {
   const latest = createLatest(isMounted, getBoundary);
   let reloadBusy: object | null = null;
   let moreBusy: object | null = null;
@@ -56,7 +56,14 @@ export function createPaged<T>(isMounted: () => boolean, getBoundary: () => Boun
         apply(result, append);
       }
     } catch (error) {
-      if (ticket.isLatest()) setError(error instanceof Error ? error.message : 'Request failed.');
+      if (ticket.isLatest()) {
+        setError(error instanceof Error ? error.message : 'Request failed.');
+        onFailure?.(append);
+        if (!append && clearOnReloadError) {
+          cursor = null;
+          apply({ items: [], nextCursor: null }, false);
+        }
+      }
     } finally {
       if (append && moreBusy === flight) moreBusy = null;
       if (!append && reloadBusy === flight) reloadBusy = null;

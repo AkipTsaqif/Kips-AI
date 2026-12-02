@@ -50,3 +50,40 @@ test('reload invalidates loadMore and passes opaque cursors unchanged', async ()
   requests[1].deferred.resolve({ items: ['stale'], nextCursor: null }); await more;
   assert.deepEqual(items, ['new']);
 });
+
+test('paged reload survives StrictMode effect cleanup and replay', async () => {
+  const requests: ReturnType<typeof deferred<Page<string>>>[] = [];
+  let items: string[] = [], loading = false;
+  const pager = createPaged(() => true, () => ({ isCurrent: () => true }), () => {
+    const request = deferred<Page<string>>(); requests.push(request); return request.promise;
+  }, page => { items = page.items; }, value => { loading = value; }, () => {});
+  const first = pager.reload();
+  pager.invalidate();
+  const second = pager.reload();
+  assert.equal(requests.length, 2);
+  requests[0].resolve({ items: ['stale'], nextCursor: null }); await first;
+  assert.equal(loading, true);
+  requests[1].resolve({ items: ['current'], nextCursor: null }); await second;
+  assert.deepEqual(items, ['current']);
+  assert.equal(loading, false);
+});
+
+test('claims pager retains a failed load-more and clears a failed refresh', async () => {
+  const requests: ReturnType<typeof deferred<Page<string>>>[] = [];
+  let items: string[] = [], cursor: string | null = null, error = '', failedAppend = false;
+  const pager = createPaged(() => true, () => ({ isCurrent: () => true }), () => {
+    const request = deferred<Page<string>>(); requests.push(request); return request.promise;
+  }, (page, append) => { items = append ? [...items, ...page.items] : page.items; cursor = page.nextCursor; }, () => {}, value => { error = value; }, true, append => { failedAppend = append; });
+  const initial = pager.reload(); requests[0].resolve({ items: ['claim'], nextCursor: 'opaque' }); await initial;
+  const more = pager.loadMore();
+  assert.deepEqual(items, ['claim']); assert.equal(cursor, 'opaque');
+  requests[1].reject(new Error('more failed')); await more;
+  assert.equal(error, 'more failed'); assert.equal(failedAppend, true);
+  assert.deepEqual(items, ['claim']); assert.equal(cursor, 'opaque');
+  const refresh = pager.reload();
+  assert.deepEqual(items, ['claim']); assert.equal(cursor, 'opaque');
+  requests[2].reject(new Error('refresh failed')); await refresh;
+  assert.equal(error, 'refresh failed'); assert.equal(failedAppend, false);
+  assert.deepEqual(items, []); assert.equal(cursor, null);
+  await pager.loadMore(); assert.equal(requests.length, 3);
+});
