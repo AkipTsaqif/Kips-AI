@@ -8,7 +8,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test:conformance": "sh tests/scripts/native-db.sh tests/conformance/sdk.test.ts",
-    "test:soak": "KIPS_TEST_FILE_TIMEOUT=600 sh tests/scripts/native-db.sh tests/soak/streams.test.ts",
+    "test:soak": "sh -c \"KIPS_TEST_FILE_TIMEOUT=600 sh tests/scripts/native-db.sh tests/soak/streams.test.ts\"",
     "test:contract": "sh tests/scripts/disposable-db.sh contract",
     "build": "vite build --config apps/web/vite.config.ts",
     "test": "npm run test:identity && npm run test:contract && npm run test:billing && npm run test:gateway && npm run test:payments && npm run test:customer-flow",
