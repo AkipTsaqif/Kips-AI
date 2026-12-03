@@ -6,7 +6,7 @@ import { attributionId, GatewayError, sendGatewayError, type RequestStats, type 
 import { estimateChatHold, EstimateError } from '../../gateway/estimate.js';
 import { createModelHealth } from '../../gateway/health.js';
 import { completionSchema } from '../../gateway/schema/chat.js';
-import { parseSse } from '../../gateway/sse.js';
+import { parseSse, writeSse } from '../../gateway/sse.js';
 import { UpstreamClientError, type UpstreamHeaders, type UpstreamResponse } from '../../gateway/upstream-client.js';
 import type { AppContext, CompletionRequest } from '../../context.js';
 
@@ -149,8 +149,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     }
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'x-accel-buffering': 'no', 'x-generation-id': id });
-    const send = (chunk: unknown) => { if (!disconnected && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`); };
-    const keepalive = setInterval(() => { if (!disconnected && !reply.raw.destroyed) reply.raw.write(': keepalive\n\n'); }, 15000);
+    const send = (chunk: unknown) => writeSse(reply.raw, `data: ${JSON.stringify(chunk)}\n\n`, controller.signal);
     let final: UsageReport | undefined;
     let errorSent = false;
     try {
@@ -161,7 +160,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
           if (!chunk) throw new Error('Invalid SSE chunk');
           if (chunk.error) {
             const safeError = { message: 'The model provider could not process the request.', type: 'upstream_error', code: 'upstream_error' };
-            send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: safeError });
+            await send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: safeError });
             errorSent = true;
             throw new GatewayError(502, 'upstream_error', safeError.message, 'upstream_error');
           }
@@ -175,7 +174,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
             if (ttft === undefined && delta && (delta.content || delta.tool_calls || delta.reasoning || delta.reasoning_content || delta.function_call)) ttft = Date.now() - started;
           }
           if (!chunk.choices.length && (!parsed || !stream_options?.include_usage)) continue;
-          send({ ...chunk, id, model, ...(chunk.choices.length && stream_options?.include_usage ? { usage: null } : {}) });
+          await send({ ...chunk, id, model, ...(chunk.choices.length && stream_options?.include_usage ? { usage: null } : {}) });
         }
       } else {
         let first = true, output = '';
@@ -183,15 +182,15 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
           output += part;
           if (!pieces.join('').startsWith(output)) throw new Error('Invalid fixture output');
           ttft ??= Date.now() - started;
-          send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content: part }, finish_reason: null }], ...(stream_options?.include_usage ? { usage: null } : {}) });
+          await send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content: part }, finish_reason: null }], ...(stream_options?.include_usage ? { usage: null } : {}) });
           first = false;
         }
         if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
         const raw = ctx.options.finalUsage ? ctx.options.finalUsage() : fixtureUsage;
         final = usageReport(raw);
         finishReason = 'stop';
-        send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(stream_options?.include_usage ? { usage: null } : {}) });
-        if (stream_options?.include_usage && final) send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [], usage: raw });
+        await send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(stream_options?.include_usage ? { usage: null } : {}) });
+        if (stream_options?.include_usage && final) await send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [], usage: raw });
       }
       if (disconnected || controller.signal.aborted) throw new Error('interrupted');
       if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
@@ -201,9 +200,8 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     } catch (error) {
       healthError = disconnected ? undefined : asGatewayError(error).code ?? 'upstream_error';
       await release(asGatewayError(error).code ?? 'upstream_error');
-      if (!disconnected && !errorSent) { const mapped = asGatewayError(error); send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
+      if (!disconnected && !errorSent) { const mapped = asGatewayError(error); await send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
     } finally {
-      clearInterval(keepalive);
       if (!disconnected && !reply.raw.destroyed) reply.raw.end('data: [DONE]\n\n');
     }
     return reply;

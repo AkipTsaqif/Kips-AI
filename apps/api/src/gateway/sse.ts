@@ -1,3 +1,20 @@
+import type { ServerResponse } from 'node:http';
+
+/** Write one frame, pausing until the downstream consumer drains or disconnects. */
+export async function writeSse(response: ServerResponse, data: string, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || response.destroyed) throw new Error('interrupted');
+  if (response.write(data)) return;
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => { response.off('drain', drain); response.off('close', close); signal.removeEventListener('abort', close); };
+    const drain = () => { cleanup(); resolve(); };
+    const close = () => { cleanup(); reject(new Error('interrupted')); };
+    response.once('drain', drain);
+    response.once('close', close);
+    signal.addEventListener('abort', close, { once: true });
+    if (signal.aborted || response.destroyed) close();
+  });
+}
+
 /** One dispatched server-sent event. Comments are intentionally not dispatched. */
 export type ServerSentEvent = { data: string; event?: string };
 
