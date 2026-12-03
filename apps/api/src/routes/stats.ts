@@ -28,6 +28,31 @@ function filters(query: Filters, userId: string) {
 }
 export function registerStats(app: FastifyInstance, ctx: AppContext) {
   const preHandler = [ctx.requireReadOrigin, ctx.requireVerifiedSession];
+  app.get<{ Querystring: { range?: string; tz?: string } }>('/api/stats/activity', { preHandler }, async (request, reply) => {
+    const range = request.query.range ?? '7d';
+    const tz = request.query.tz ?? 'UTC';
+    if (!['1d', '7d', '30d', 'lifetime'].includes(range)) return reply.code(400).send({ error: 'Invalid range' });
+    try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { return reply.code(400).send({ error: 'Invalid timezone' }); }
+    const userId = (await ctx.session(request))!.user.id;
+    const unit = range === '1d' ? 'hour' : range === 'lifetime' ? 'month' : 'day';
+    const count = range === '1d' ? 24 : range === '7d' ? 7 : 30;
+    const start = range === 'lifetime' ? `COALESCE((SELECT date_trunc('month', min(created_at) AT TIME ZONE $2) FROM billing_reservation WHERE user_id = $1), date_trunc('month', now() AT TIME ZONE $2))` : `date_trunc('${unit}', now() AT TIME ZONE $2) - interval '${count - 1} ${unit}'`;
+    const base = `SELECT r.*, k.name AS key_name FROM billing_reservation r LEFT JOIN api_key k ON k.id = r.api_key_id AND k.user_id = r.user_id WHERE r.user_id = $1 AND r.created_at >= ((${start}) AT TIME ZONE $2) AND r.created_at <= now()`;
+    const aggregate = `count(*)::int AS requests, count(*) FILTER (WHERE COALESCE(outcome,status) = 'completed')::int AS completed, count(*) FILTER (WHERE COALESCE(outcome,status) = 'failed')::int AS failed, count(*) FILTER (WHERE COALESCE(outcome,status) = 'interrupted')::int AS interrupted, COALESCE(sum(input_tokens),0)::text AS input_tokens, COALESCE(sum(output_tokens),0)::text AS output_tokens, COALESCE(sum(cached_tokens),0)::text AS cached_tokens, COALESCE(sum(reasoning_tokens),0)::text AS reasoning_tokens, COALESCE(sum(charge),0)::text AS charged, COALESCE(sum(charge) FILTER (WHERE tier = 'regular'),0)::text AS regular, COALESCE(sum(charge) FILTER (WHERE tier = 'premium'),0)::text AS premium, COALESCE(sum(charge) FILTER (WHERE tier = 'unrestricted'),0)::text AS unrestricted, avg(latency_ms)::float AS latency, avg(ttft_ms)::float AS ttft, sum(output_tokens) FILTER (WHERE streamed AND latency_ms > ttft_ms)::float AS speed_tokens, sum(latency_ms - ttft_ms) FILTER (WHERE streamed AND latency_ms > ttft_ms)::float AS speed_ms`;
+    const params = [userId, tz];
+    const query = (sql: string) => ctx.database.query(sql, params);
+    const [totalResult, seriesResult, modelResult, keyResult, tierResult, sourceResult] = await Promise.all([
+      query(`SELECT ${aggregate} FROM (${base}) b`),
+      query(`WITH b AS (${base}), buckets AS (SELECT generate_series(${start}, date_trunc('${unit}', now() AT TIME ZONE $2), interval '1 ${unit}') AS bucket) SELECT buckets.bucket::text AS bucket, count(b.id)::int AS requests, COALESCE(sum(b.input_tokens),0)::text AS input_tokens, COALESCE(sum(b.output_tokens),0)::text AS output_tokens, COALESCE(sum(b.charge),0)::text AS charged FROM buckets LEFT JOIN b ON date_trunc('${unit}', b.created_at AT TIME ZONE $2) = buckets.bucket GROUP BY buckets.bucket ORDER BY buckets.bucket`),
+      query(`SELECT model, tier, ${aggregate} FROM (${base}) b GROUP BY model,tier ORDER BY requests DESC, model, tier`),
+      query(`SELECT api_key_id, key_name, ${aggregate} FROM (${base}) b GROUP BY api_key_id,key_name ORDER BY requests DESC, api_key_id`),
+      query(`SELECT tier, ${aggregate} FROM (${base}) b GROUP BY tier ORDER BY tier`),
+      query(`SELECT source, ${aggregate} FROM (${base}) b GROUP BY source ORDER BY source`),
+    ]);
+    const metrics = (r: any) => ({ requests: r.requests, inputTokens: Number(r.input_tokens), outputTokens: Number(r.output_tokens), tokensCharged: units(r.charged) });
+    const t = totalResult.rows[0];
+    return { range, totals: { requests: t.requests, completed: t.completed, failed: t.failed, interrupted: t.interrupted, inputTokens: Number(t.input_tokens), outputTokens: Number(t.output_tokens), cachedTokens: Number(t.cached_tokens), reasoningTokens: Number(t.reasoning_tokens), tokensCharged: { regular: units(t.regular), premium: units(t.premium), unrestricted: units(t.unrestricted) }, avgLatencyMs: t.latency, avgTtftMs: t.ttft, tokensPerSecond: t.speed_ms ? t.speed_tokens * 1000 / t.speed_ms : null, errorRate: t.requests ? (t.failed + t.interrupted) / t.requests : 0 }, series: seriesResult.rows.map((r: any) => ({ bucket: r.bucket, ...metrics(r) })), byModel: modelResult.rows.map((r: any) => ({ model: r.model, tier: r.tier, ...metrics(r), avgLatencyMs: r.latency, errors: r.failed + r.interrupted })), byKey: keyResult.rows.map((r: any) => ({ keyId: r.api_key_id, name: r.key_name, requests: r.requests, tokensCharged: units(r.charged) })), byTier: tierResult.rows.map((r: any) => ({ tier: r.tier, ...metrics(r) })), bySource: sourceResult.rows.map((r: any) => ({ source: r.source, ...metrics(r) })) };
+  });
   async function fetchRows(query: Filters, userId: string, limit: number) {
     const { values, where } = filters(query, userId);
     values.push(limit);
