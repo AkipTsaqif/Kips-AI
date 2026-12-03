@@ -78,7 +78,7 @@ function AlertSettingsCard({ boundary }: { boundary: VerifiedPortal['boundary'] 
     void alertSettingsApi.get().then(result => {
       if (!ticket.isLatest()) return;
       const value = result.current ?? result.defaults;
-      setSettings(value); setThreshold(String(value.overageSpikeTokens));
+      setSettings({ overageSpikeTokens: value.overageSpikeTokens, overageAlertsEnabled: value.overageAlertsEnabled, negativeBalanceAlertsEnabled: value.negativeBalanceAlertsEnabled }); setThreshold(String(value.overageSpikeTokens));
     }).catch(error => { if (ticket.isLatest()) { setFailed(true); setNotice(errorText(error)); } });
   }, []);
   function save() {
