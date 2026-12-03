@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, modelTestResults, readinessItems, tierLabel, type ModelCapabilities, type ModelReadiness, type ModelTest, type Price, type UpstreamConnection, type UpstreamOverview, type Tier, type UpstreamInput } from '../api.js';
 import { formatDate, formatDateTitle } from '../format.js';
+import { overheadApi, type ModelOverhead } from '../api-overhead.js';
 import { useGuardedAction } from '../hooks/useGuardedAction.js';
 import { useLatest } from '../hooks/useLatest.js';
 import { useMounted } from '../hooks/useMounted.js';
@@ -48,6 +49,7 @@ function ModelTestButton({ boundary, model, disabled, capabilities, onTested }: 
         <Badge variant={result.ok ? 'green' : 'red'}>{result.ok ? 'Works' : 'Failed'}</Badge>{result.mode && <><span className="ml-1">{result.mode}</span></>}{' '}
         {(result.latencyMs / 1000).toFixed(1)} s{result.ttftMs != null ? ` · TTFT ${(result.ttftMs / 1000).toFixed(1)} s` : ''}
         {result.inputTokens != null && result.outputTokens != null ? ` · ${result.inputTokens} in / ${result.outputTokens} out` : ''}
+        {result.inputOverheadTokens != null ? ` · Hidden input ≈ ${result.inputOverheadTokens.toLocaleString()} tokens` : ''}
         {!result.ok && result.error ? <> · <span className="break-words">{result.error}</span></> : null}
         {result.ok && result.reply ? <> · <span className="break-words">“{result.reply.slice(0, 60)}”</span></> : null}
       </p>)}
@@ -71,7 +73,31 @@ function TestLog({ items }: { items: ModelTest[] }) {
   </Card>;
 }
 
-function TierCard({ tier, boundary, connection, prices, duplicates, readiness, onChanged, onTested, onHealthCleared }: Pick<VerifiedPortal, 'boundary'> & { tier: Tier; connection: UpstreamConnection | null; prices: Map<string, Price>; duplicates: Set<string>; readiness: Map<string, ModelReadiness>; onChanged: (next: UpstreamConnection | null) => void; onTested: (result: ModelTest) => void; onHealthCleared: (model: string) => void }) {
+function OverheadEditor({ model, value, onChanged }: { model: string; value?: ModelOverhead; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState('0');
+  const [stream, setStream] = useState('0');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const valid = [input, stream].every(v => /^\d+$/.test(v) && Number(v) <= 1_000_000);
+  async function run(reset: boolean) {
+    setPending(true); setError('');
+    try { if (reset) await overheadApi.reset(model); else await overheadApi.save(model, Number(input), Number(stream)); setOpen(false); onChanged(); }
+    catch (e) { setError(errorText(e)); } finally { setPending(false); }
+  }
+  return <div className="space-y-1 text-xs">
+    {value && <p>Hidden input ≈ {value.inputOverheadTokens.toLocaleString()} tokens (stream ≈ {value.streamInputOverheadTokens.toLocaleString()}) · {value.source}</p>}
+    <Button type="button" size="sm" variant="outline" onClick={() => { setInput(String(value?.inputOverheadTokens ?? 0)); setStream(String(value?.streamInputOverheadTokens ?? 0)); setOpen(true); }}>Edit hidden input</Button>
+    {value && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => void run(true)}>Reset</Button>}
+    <AlertDialog open={open} onOpenChange={setOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Edit hidden input for {model}</AlertDialogTitle><AlertDialogDescription>Set the estimated hidden input tokens for each mode.</AlertDialogDescription></AlertDialogHeader>
+      <Field label="Input overhead tokens" type="number" min={0} max={1000000} step={1} value={input} onChange={e => setInput(e.target.value)} />
+      <Field label="Streaming input overhead tokens" type="number" min={0} max={1000000} step={1} value={stream} onChange={e => setStream(e.target.value)} />
+      {error && <Notice variant="error">{error}</Notice>}<AlertDialogFooter><AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel><Button type="button" disabled={!valid || pending} onClick={() => void run(false)}>Save</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    {!open && error && <Notice variant="error">{error}</Notice>}
+  </div>;
+}
+
+function TierCard({ tier, boundary, connection, prices, duplicates, readiness, overhead, onOverheadChanged, onChanged, onTested, onHealthCleared }: Pick<VerifiedPortal, 'boundary'> & { tier: Tier; connection: UpstreamConnection | null; prices: Map<string, Price>; duplicates: Set<string>; readiness: Map<string, ModelReadiness>; overhead: Map<string, ModelOverhead>; onOverheadChanged: () => void; onChanged: (next: UpstreamConnection | null) => void; onTested: (result: ModelTest) => void; onHealthCleared: (model: string) => void }) {
   const label = tier[0].toUpperCase() + tier.slice(1);
   const [baseURL, setBaseURL] = useState(connection?.baseURL ?? '');
   const [apiKey, setApiKey] = useState('');
@@ -233,6 +259,7 @@ function TierCard({ tier, boundary, connection, prices, duplicates, readiness, o
                     {readinessItem?.ready ? <Badge variant="green">Ready for customers</Badge> : duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}
                   </div>
                   <div className="flex flex-wrap gap-1">{capabilityBadges(readinessItem?.capabilities ?? modelCapabilities[model])}</div>
+                  <OverheadEditor model={model} value={overhead.get(model)} onChanged={onOverheadChanged} />
                   {blockers.length > 0 && <ul className="list-disc pl-5 text-xs text-amber-800 dark:text-amber-200">{blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>}
                   {readinessItem?.degraded && <div className="flex flex-wrap items-center gap-2 text-xs"><Badge variant="red">Degraded: {readinessItem.degraded.failures} failures</Badge><Button type="button" size="sm" variant="ghost" onClick={() => onHealthCleared(model)}>Mark healthy</Button></div>}
                 </div>
@@ -252,6 +279,12 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
   const [loading, setLoading] = useState(true);
   const [tests, setTests] = useState<ModelTest[]>([]);
   const [readiness, setReadiness] = useState<Map<string, ModelReadiness>>(new Map());
+  const [overhead, setOverhead] = useState<Map<string, ModelOverhead>>(new Map());
+  const overheadLatest = useLatest(boundary);
+  async function loadOverhead() {
+    const ticket = overheadLatest.begin();
+    try { const result = await overheadApi.list(); if (ticket.isLatest()) setOverhead(new Map(result.items.map(item => [item.model, item]))); } catch { /* supplementary data */ }
+  }
   const latest = useLatest(boundary);
   const readinessLatest = useLatest(boundary);
   const testsLatest = useLatest(boundary);
@@ -304,7 +337,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
     await loadPrices();
   }
 
-  useEffect(() => { void load(); void loadTests(); void loadReadiness(); }, []);
+  useEffect(() => { void load(); void loadTests(); void loadReadiness(); void loadOverhead(); }, []);
 
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
@@ -315,7 +348,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
       {overview && !overview.available && <Notice variant="warning">Key storage is not configured on this server. Set <code>KIPS_UPSTREAM_SECRET</code> (32+ characters) and restart.</Notice>}
       {overview?.envOverride && <Notice variant="warning">The server was started with a fixed OmniRoute model from environment variables. Customers use that model, not the tier connections below, until it is restarted without <code>KIPS_LOCAL_MODEL_MODE=omniroute</code>.</Notice>}
       {overview?.duplicates?.length ? <Notice variant="warning">Listed by more than one tier — not offered: {overview.duplicates.join(', ')}</Notice> : null}
-      {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])} readiness={readiness} onTested={() => { void loadTests(); void loadReadiness(); }} onHealthCleared={model => { void clearHealth(model); }}
+      {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])} readiness={readiness} overhead={overhead} onOverheadChanged={() => { void loadOverhead(); }} onTested={() => { void loadTests(); void loadReadiness(); void loadOverhead(); }} onHealthCleared={model => { void clearHealth(model); }}
         onChanged={next => { setOverview(current => {
           if (!current) return current;
           const tiers = current.tiers.map(item => item.tier === tier ? { ...item, connection: next } : item);

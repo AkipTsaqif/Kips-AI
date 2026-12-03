@@ -59,7 +59,7 @@ export type Order = { tier?: Tier; id: string; reference?: string; status: Order
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 export type PlaygroundReply = { id: string; model: string; choices: { message: { role: 'assistant'; content: string }; finish_reason: string }[]; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }; kips: { tier: Tier | null; latencyMs: number } };
 export type ModelTestMode = 'basic' | 'stream' | 'tools' | 'all';
-export type ModelTest = { id: string; tier: Tier; model: string; mode?: Exclude<ModelTestMode, 'all'>; ok: boolean; latencyMs: number; ttftMs?: number | null; inputTokens?: number | null; outputTokens?: number | null; finishReason?: string | null; error?: string | null; reply?: string; replyPreview?: string | null; createdAt?: string };
+export type ModelTest = { id: string; tier: Tier; model: string; mode?: Exclude<ModelTestMode, 'all'>; ok: boolean; latencyMs: number; ttftMs?: number | null; inputTokens?: number | null; inputOverheadTokens?: number; outputTokens?: number | null; finishReason?: string | null; error?: string | null; reply?: string; replyPreview?: string | null; createdAt?: string };
 
 /** The aggregate returned when an owner asks the API to run more than one probe. */
 export type ModelTestResponse = ModelTest & {
