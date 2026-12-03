@@ -39,7 +39,8 @@ before(async () => {
   root = await app.listen({ host: '127.0.0.1', port: 0 });
   const connected = await request(`/api/owner/upstreams/${tier}`, 'PUT', { baseURL: url, apiKey: upstreamKey, inputBound: 10000, outputBound: 32, trustedPrivateHttp: process.env.KIPS_CONFORMANCE_INSECURE_HTTP === '1' });
   assert.equal(connected.status, 200, await connected.clone().text());
-  assert.ok(((await connected.json()) as { models: string[] }).models.includes(model!));
+  const loaded = ((await connected.json()) as { models: string[] }).models;
+  assert.ok(loaded.includes(model!), `KIPS_CONFORMANCE_MODEL "${model}" is not in the model list OmniRoute returned for this key (${loaded.length} models): ${loaded.slice(0, 50).join(', ')}${loaded.length > 50 ? ', …' : ''}`);
   assert.equal((await request('/api/owner/prices', 'POST', { model, multiplier: '1' })).status, 201);
   if (process.env.KIPS_CONFORMANCE_EMBED_MODEL && process.env.KIPS_CONFORMANCE_EMBED_MODEL !== model) assert.equal((await request('/api/owner/prices', 'POST', { model: process.env.KIPS_CONFORMANCE_EMBED_MODEL, multiplier: '1' })).status, 201);
   await register('real-customer@example.test');
