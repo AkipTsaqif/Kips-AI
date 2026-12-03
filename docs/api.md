@@ -4,7 +4,7 @@ Use your Kips API key to call available models. Replace `YOUR_MODEL` with a mode
 
 ## Hidden input tokens
 
-Providers may add built-in instructions to every call. These are reported as input tokens and billed like your own tokens, multiplied by the model multiplier. See the per-model amount in GET `/v1/models` (`kips.input_overhead_tokens` and `kips.stream_input_overhead_tokens`) and in the Playground. The hold before each call includes these tokens.
+Providers may add built-in instructions or other processing to a call. All provider-reported input tokens are billed like your own tokens, multiplied by the model multiplier. Owner tests estimate extra input by subtracting a heuristic prompt token count from reported usage; this does not establish the exact cause or a fixed overhead. Values can vary by request and upstream route. See the estimates in GET `/v1/models` (`kips.input_overhead_tokens` and `kips.stream_input_overhead_tokens`) and in the Playground. Zero may mean no estimate is available. Chat, Messages and Responses holds include the saved estimate for the requested mode; embeddings holds do not. Final billing uses actual reported usage, not the estimate.
 
 ## Quick start
 

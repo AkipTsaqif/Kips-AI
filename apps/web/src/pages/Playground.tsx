@@ -121,7 +121,7 @@ export function Playground({ boundary, checking, error: sessionError }: Verified
             </div>
             {selectedTier && <p className="text-sm" data-testid="selected-tier">Uses <strong>{tierLabel(selectedTier)}</strong> tokens{balance ? ` (${formatCredits(balance[selectedTier])} left)` : ''}</p>}
           </div>
-          {(overhead > 0 || streamOverhead > 0) && <p className="text-sm text-muted-foreground">This model adds about {overhead.toLocaleString()} input tokens per call{streamOverhead > 0 && streamOverhead !== overhead ? ` (about ${streamOverhead.toLocaleString()} when streaming)` : ''} from the provider's built-in instructions. They are charged like your own tokens.</p>}
+          {(overhead > 0 || streamOverhead > 0) && <p data-testid="model-overhead" className="text-sm text-muted-foreground">Estimated extra input: {overhead.toLocaleString()} tokens per call; {streamOverhead.toLocaleString()} when streaming. Provider-added instructions or other processing may contribute. Estimates can vary; zero can mean no estimate is available. All provider-reported input tokens are charged like your own tokens.</p>}
           <div data-slot="field" className="space-y-1">
             <Label htmlFor="playground-system">System prompt (optional)</Label>
             <textarea id="playground-system" rows={2} value={system} onChange={event => setSystem(event.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" placeholder="You are a helpful assistant." />

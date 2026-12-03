@@ -73,23 +73,35 @@ function TestLog({ items }: { items: ModelTest[] }) {
   </Card>;
 }
 
-function OverheadEditor({ model, value, onChanged }: { model: string; value?: ModelOverhead; onChanged: () => void }) {
+function OverheadEditor({ boundary, model, value, onChanged }: Pick<VerifiedPortal, 'boundary'> & { model: string; value?: ModelOverhead; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('0');
   const [stream, setStream] = useState('0');
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
+  const action = useGuardedAction(boundary);
+  const mounted = useMounted();
+  const pending = action.pending;
   const valid = [input, stream].every(v => /^\d+$/.test(v) && Number(v) <= 1_000_000);
-  async function run(reset: boolean) {
-    setPending(true); setError('');
-    try { if (reset) await overheadApi.reset(model); else await overheadApi.save(model, Number(input), Number(stream)); setOpen(false); onChanged(); }
-    catch (e) { setError(errorText(e)); } finally { setPending(false); }
+  function run(reset: boolean) {
+    if (!reset && !valid) return;
+    void action.run(async () => {
+      setError('');
+      try {
+        if (reset) await overheadApi.reset(model);
+        else await overheadApi.save(model, Number(input), Number(stream));
+        if (!mounted() || !boundary.isCurrent()) return;
+        setOpen(false);
+        onChanged();
+      } catch (e) {
+        if (mounted() && boundary.isCurrent()) setError(errorText(e));
+      }
+    });
   }
   return <div className="space-y-1 text-xs">
     {value && <p>Hidden input ≈ {value.inputOverheadTokens.toLocaleString()} tokens (stream ≈ {value.streamInputOverheadTokens.toLocaleString()}) · {value.source}</p>}
-    <Button type="button" size="sm" variant="outline" onClick={() => { setInput(String(value?.inputOverheadTokens ?? 0)); setStream(String(value?.streamInputOverheadTokens ?? 0)); setOpen(true); }}>Edit hidden input</Button>
+    <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => { setError(''); setInput(String(value?.inputOverheadTokens ?? 0)); setStream(String(value?.streamInputOverheadTokens ?? 0)); setOpen(true); }}>Edit hidden input</Button>
     {value && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => void run(true)}>Reset</Button>}
-    <AlertDialog open={open} onOpenChange={setOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Edit hidden input for {model}</AlertDialogTitle><AlertDialogDescription>Set the estimated hidden input tokens for each mode.</AlertDialogDescription></AlertDialogHeader>
+    <AlertDialog open={open} onOpenChange={setOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Edit hidden input for {model}</AlertDialogTitle><AlertDialogDescription>Set the estimated extra input tokens for each mode. Owner tests estimate these from reported usage; they cannot identify the exact cause. Reset removes both values until the next test.</AlertDialogDescription></AlertDialogHeader>
       <Field label="Input overhead tokens" type="number" min={0} max={1000000} step={1} value={input} onChange={e => setInput(e.target.value)} />
       <Field label="Streaming input overhead tokens" type="number" min={0} max={1000000} step={1} value={stream} onChange={e => setStream(e.target.value)} />
       {error && <Notice variant="error">{error}</Notice>}<AlertDialogFooter><AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel><Button type="button" disabled={!valid || pending} onClick={() => void run(false)}>Save</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
@@ -259,7 +271,7 @@ function TierCard({ tier, boundary, connection, prices, duplicates, readiness, o
                     {readinessItem?.ready ? <Badge variant="green">Ready for customers</Badge> : duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}
                   </div>
                   <div className="flex flex-wrap gap-1">{capabilityBadges(readinessItem?.capabilities ?? modelCapabilities[model])}</div>
-                  <OverheadEditor model={model} value={overhead.get(model)} onChanged={onOverheadChanged} />
+                  <OverheadEditor boundary={boundary} model={model} value={overhead.get(model)} onChanged={onOverheadChanged} />
                   {blockers.length > 0 && <ul className="list-disc pl-5 text-xs text-amber-800 dark:text-amber-200">{blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>}
                   {readinessItem?.degraded && <div className="flex flex-wrap items-center gap-2 text-xs"><Badge variant="red">Degraded: {readinessItem.degraded.failures} failures</Badge><Button type="button" size="sm" variant="ghost" onClick={() => onHealthCleared(model)}>Mark healthy</Button></div>}
                 </div>
