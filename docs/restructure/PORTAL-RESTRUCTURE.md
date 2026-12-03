@@ -12,6 +12,44 @@ The user approved a **full restructure**, not a bug-only pass.
 The sections below this update record the original handoff and its historical state. Their
 proposals, open decisions, and verification notes do not describe the current status.
 
+### Round I (2026-12-03) — per-tier balances
+
+The user chose separate Regular, Premium and Unrestricted balances and top-up rates.
+Any customer can buy any tier. Calls debit only the model's tier; model multipliers stay.
+Duplicate model names across connected tiers are refused and flagged. New balances start at zero.
+
+Commits: H1 database and billing `2d58d86`; H2 gateway and Owner models `0f2d73e`;
+H3 payments and balance API `3e9a340`; H4 portal `4be9465`. Compatibility fields and
+migration follow-up are recorded in [TIER-BALANCES.md](TIER-BALANCES.md).
+
+Verification ran sequentially. Counts are passed tests; composite commands show suite counts.
+
+| Command | Result |
+| --- | --- |
+| `npx tsc --noEmit` | passed, 0 errors |
+| `npm run build` | passed |
+| `npm run test:portal:client` | 20 passed |
+| `npm run test:portal:browser` | 79 passed |
+| `npm run test:portal:firefox` | 2 passed |
+| `npm run test:dev:smoke` | 1 passed |
+| `npm run test:dev:firefox` | 1 passed |
+| `npm run test:portal:integrated` | 1 passed |
+| `npm run test:browser:pricing` | 1 passed |
+| `npm run test:identity` | 5 passed |
+| `npm run test:contract` | 10 passed |
+| `npm run test:billing` | 3 + 1 passed |
+| `npm run test:tier-balances` | 7 passed |
+| `npm run test:gateway` | 6 + 9 + 4 passed |
+| `npm run test:payments` | 11 + 3 + 3 + 7 + 1 passed |
+| `npm run test:topup-rate` | 2 passed |
+| `npm run test:merchant-qris` | 2 passed |
+| `npm run test:manual` | 3 + 7 + 1 passed |
+| `npm run test:reconciliation` | 3 passed |
+| `npm run test:customer-flow` | 1 passed |
+
+`test:payments` is fully green; `b003df9` fixed the old failure. The UI review screenshot
+suite also passed 4 tests. The build reports bundle size and module directive warnings.
+
 ### Round H (2026-12-02): manual payments without receipt references
 
 The user found that typing a receipt reference was painful for customers, and that the owner

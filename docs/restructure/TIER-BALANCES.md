@@ -1,7 +1,35 @@
-# Per-tier token balances — design (not implemented yet)
+# Per-tier token balances
 
-Status 2026-12-03: **decided, not started.** Code is at `60f6f08` on `restructure/portal-ui`
-(Regular-tier OmniRoute model loading is done; balances are still a single pool).
+Status: **implemented (2026-12-03)**.
+
+## What was built
+
+- H1 `2d58d86`: migration 011, tier balances and reservation/ledger tiers, billing store,
+  bootstrap v11 and migration lists (planned changes 1, 2 and 8).
+- H2 `0f2d73e`: all-tier model routing, duplicate-model refusal and Owner models cards
+  (planned changes 3 and 7).
+- H3 `3e9a340`: tier rates, quotes, orders, funding and balance API; tier-specific overflow
+  checks and Owner rate endpoints (planned changes 4, 5 and 6).
+- H4 `4be9465`: tier balances, top-up picker, usage and pricing UI and portal tests
+  (planned changes 7 and 8).
+
+For compatibility, `availableCredits`, `tokensRate` and legacy top-level top-up rate fields
+still represent Regular. `customer_balance` remains in sync for Regular only. A later migration
+must drop `customer_balance` and remove the legacy fields after clients switch.
+
+### Test mapping
+
+- Regular-only debit, insufficient Premium, reservation release/settlement and tier immutability:
+  `tests/billing/tier-balances.test.ts`; gateway routing and duplicate models:
+  `tests/gateway/upstream-tiers.test.ts`.
+- Premium top-up, rate, quote/order tier and per-tier overflow:
+  `tests/payments/payments.test.ts`, `tests/payments/manual.test.ts` and
+  `tests/payments/topup-rate.test.ts`.
+- Migration without loss and bootstrap: `tests/billing/tier-balances.test.ts`.
+- Portal: `tests/portal/customer.spec.ts`, `tests/portal/owner-models.spec.ts`,
+  `tests/portal/owner-pricing.spec.ts` and `tests/portal/api.test.ts`.
+
+The plan below is retained as historical context.
 
 ## User decisions
 
