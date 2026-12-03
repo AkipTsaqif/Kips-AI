@@ -96,7 +96,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     if (streamed && mode === 'create') {
       reply.hijack(); reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'X-Generation-Id': `gen-${reservation}` });
       const reader = response.body?.getReader(); if (!reader) throw new Error('missing stream');
-      const decoder = new TextDecoder(); let pending = ''; let inputUsage: Obj = {}; let final: UsageReport | null = null; let failed = false;
+      const decoder = new TextDecoder(); let pending = ''; let inputUsage: Obj = {}; let final: UsageReport | null = null; let failed = false; let completed = false;
       while (true) {
         const chunk = await reader.read(); if (chunk.done) break;
         if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
@@ -105,21 +105,29 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
         while ((boundary = /\r?\n\r?\n/.exec(pending))) {
           const frame = pending.slice(0, boundary.index); pending = pending.slice(boundary.index + boundary[0].length);
           const event = /^event:\s*(.*)$/m.exec(frame)?.[1]; const data = [...frame.matchAll(/^data:\s?(.*)$/gm)].map(m => m[1]).join('\n');
-          let parsed: Obj = {}; try { parsed = obj(JSON.parse(data)); } catch { /* comments and pings */ }
+          let parsed: Obj = {};
+          if (data) { try { const value: unknown = JSON.parse(data); if (!value || typeof value !== 'object' || Array.isArray(value)) failed = true; else parsed = obj(value); } catch { failed = true; } }
+          else if (event && event !== 'ping') failed = true;
           if (endpoint === 'messages') {
             if (event === 'message_start') inputUsage = obj(obj(parsed.message).usage);
             if (event === 'message_delta') final = usageFor('messages', { ...inputUsage, ...obj(parsed.usage) });
-            if (event === 'error') failed = true;
+            if (event === 'message_stop') completed = true;
+            if (event === 'error' || parsed.type === 'error') failed = true;
           } else {
             if (event === 'response.created') await remember(ctx, obj(parsed.response).id, who.accountId, who.keyId);
-            if (event === 'response.completed') final = usageFor('responses', obj(parsed.response).usage);
-            if (event === 'response.failed' || event === 'error') failed = true;
+            if (event === 'response.completed') { completed = true; final = usageFor('responses', obj(parsed.response).usage); }
+            if (event === 'response.failed' || event === 'error' || parsed.type === 'response.failed' || parsed.type === 'error') failed = true;
           }
-          reply.raw.write(frame + boundary[0]);
+          if (!failed || event === 'response.failed') reply.raw.write(frame + boundary[0]);
         }
       }
-      if (final && (!failed || endpoint === 'messages') && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, { streamed: true }, controller.signal); terminal = true; }
+      if (pending.trim()) failed = true;
+      if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, { streamed: true }, controller.signal); terminal = true; }
       if (!terminal && ctx.fenceAlive()) { await ctx.billing.releaseCall(reservation!, who.accountId, 'failed', { streamed: true, errorCode: failed ? 'upstream_error' : 'missing_usage' }); terminal = true; }
+      if (failed || !completed || !final) {
+        const error = endpoint === 'messages' ? { type: 'error', error: { type: 'api_error', message: 'The upstream request failed.' } } : { type: 'error', code: 'upstream_error', message: 'The upstream request failed.' };
+        reply.raw.write(`event: error\ndata: ${JSON.stringify(error)}\n\n`);
+      }
       reply.raw.end(); return reply;
     }
     const result = obj(await response.json());
@@ -132,7 +140,13 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     }
     return reply.send(result);
   } catch (error) {
-    if (reply.raw.headersSent) { reply.raw.destroy(); return reply; }
+    if (reply.raw.headersSent) {
+      if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+        const event = endpoint === 'messages' ? { type: 'error', error: { type: 'api_error', message: 'The upstream request failed.' } } : { type: 'error', code: 'upstream_error', message: 'The upstream request failed.' };
+        reply.raw.end(`event: error\ndata: ${JSON.stringify(event)}\n\n`);
+      }
+      return reply;
+    }
     if (error instanceof BillingError) return fail(reply, ['price_not_found', 'charge_overflow'].includes(error.code) ? 503 : 402, error.code === 'charge_overflow' ? 'model_unavailable' : error.code, error.message, error.metadata);
     if (error instanceof EstimateError) return fail(reply, 400, error.code, error.message, error.metadata);
     return fail(reply, timedOut ? 504 : 502, timedOut ? 'upstream_timeout' : 'upstream_error', timedOut ? 'Upstream timed out' : 'Upstream request failed');
