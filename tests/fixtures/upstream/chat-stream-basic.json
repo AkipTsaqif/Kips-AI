@@ -1,0 +1,40 @@
+{
+  "name": "chat-stream-basic",
+  "endpoint": "chat",
+  "request": {
+    "model": "fixture-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ],
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream",
+      "X-OmniRoute-Request-Id": "req_fixture_01",
+      "X-OmniRoute-Provider": "fixture-provider",
+      "X-OmniRoute-Response-Cost": "0.000001",
+      "X-OmniRoute-Tokens-In": "8",
+      "X-OmniRoute-Tokens-Out": "4",
+      "X-OmniRoute-Latency-Ms": "42"
+    },
+    "sse": [
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": []}",
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Hel\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"lo\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"!\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}",
+      "data: {\"id\": \"chatcmpl_stream\", \"object\": \"chat.completion.chunk\", \"choices\": [], \"usage\": {\"prompt_tokens\": 8, \"completion_tokens\": 3, \"total_tokens\": 11}}",
+      "data: [DONE]"
+    ]
+  },
+  "source": "https://platform.openai.com/docs/api-reference/chat/create"
+}

@@ -1,0 +1,33 @@
+{
+  "name": "chat-error-400-unsupported-param",
+  "endpoint": "chat",
+  "request": {
+    "model": "fixture-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ]
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "X-OmniRoute-Request-Id": "req_fixture_01",
+      "X-OmniRoute-Provider": "fixture-provider",
+      "X-OmniRoute-Response-Cost": "0.000001",
+      "X-OmniRoute-Tokens-In": "8",
+      "X-OmniRoute-Tokens-Out": "4",
+      "X-OmniRoute-Latency-Ms": "42"
+    },
+    "body": {
+      "error": {
+        "message": "Unsupported parameter: temperature",
+        "type": "invalid_request_error",
+        "code": "unsupported_parameter"
+      }
+    }
+  },
+  "source": "https://platform.openai.com/docs/api-reference/chat/create"
+}

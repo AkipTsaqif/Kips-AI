@@ -1,0 +1,79 @@
+{
+  "name": "chat-tool-result-roundtrip",
+  "endpoint": "chat",
+  "request": {
+    "model": "fixture-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Find two values."
+      },
+      {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_a",
+            "type": "function",
+            "function": {
+              "name": "lookup",
+              "arguments": "{\"q\":\"a\"}"
+            }
+          },
+          {
+            "id": "call_b",
+            "type": "function",
+            "function": {
+              "name": "lookup",
+              "arguments": "{\"q\":\"b\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_a",
+        "content": "A"
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_b",
+        "content": "B"
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "X-OmniRoute-Request-Id": "req_fixture_01",
+      "X-OmniRoute-Provider": "fixture-provider",
+      "X-OmniRoute-Response-Cost": "0.000001",
+      "X-OmniRoute-Tokens-In": "8",
+      "X-OmniRoute-Tokens-Out": "4",
+      "X-OmniRoute-Latency-Ms": "42"
+    },
+    "body": {
+      "id": "chatcmpl_round",
+      "object": "chat.completion",
+      "created": 1700000000,
+      "model": "fixture-model",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "Results: A and B."
+          },
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 20,
+        "completion_tokens": 6,
+        "total_tokens": 26
+      }
+    }
+  },
+  "source": "https://platform.openai.com/docs/api-reference/chat/create"
+}

@@ -1,0 +1,24 @@
+{
+  "name": "messages-count-tokens",
+  "endpoint": "messages",
+  "request": {
+    "model": "fixture-claude",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "input_tokens": 8
+    }
+  },
+  "source": "https://docs.anthropic.com/en/api/messages-count-tokens",
+  "path": "/v1/messages/count_tokens"
+}

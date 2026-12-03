@@ -1,0 +1,40 @@
+{
+  "name": "messages-basic",
+  "endpoint": "messages",
+  "request": {
+    "model": "fixture-claude",
+    "max_tokens": 32,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "msg_fixture",
+      "type": "message",
+      "role": "assistant",
+      "model": "fixture-claude",
+      "content": [
+        {
+          "type": "text",
+          "text": "Hello!"
+        }
+      ],
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 8,
+        "output_tokens": 3,
+        "cache_read_input_tokens": 2
+      }
+    }
+  },
+  "source": "https://docs.anthropic.com/en/api/messages"
+}

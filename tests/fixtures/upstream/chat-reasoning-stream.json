@@ -1,0 +1,29 @@
+{
+  "name": "chat-reasoning-stream",
+  "endpoint": "chat",
+  "request": {
+    "model": "fixture-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ],
+    "stream": true
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream"
+    },
+    "sse": [
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"Thinking.\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Done.\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [], \"usage\": {\"prompt_tokens\": 8, \"completion_tokens\": 8, \"total_tokens\": 16, \"completion_tokens_details\": {\"reasoning_tokens\": 4}}}",
+      "data: [DONE]"
+    ]
+  },
+  "source": "https://omniroute.bitkonek.com/docs"
+}

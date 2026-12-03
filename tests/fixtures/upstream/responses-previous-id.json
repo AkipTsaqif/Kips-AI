@@ -1,0 +1,50 @@
+{
+  "name": "responses-previous-id",
+  "endpoint": "responses",
+  "request": {
+    "model": "fixture-model",
+    "input": "Hello",
+    "previous_response_id": "resp_0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "resp_1",
+      "object": "response",
+      "created_at": 1700000000,
+      "status": "completed",
+      "model": "fixture-model",
+      "output": [
+        {
+          "id": "msg_1",
+          "type": "message",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hello!",
+              "annotations": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 8,
+        "output_tokens": 3,
+        "total_tokens": 11,
+        "input_tokens_details": {
+          "cached_tokens": 2
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 1
+        }
+      },
+      "previous_response_id": "resp_0"
+    }
+  },
+  "source": "https://platform.openai.com/docs/api-reference/responses"
+}
