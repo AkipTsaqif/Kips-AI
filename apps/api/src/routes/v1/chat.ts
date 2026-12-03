@@ -111,7 +111,8 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
   };
   try {
     try {
-      await ctx.billing.reserveCall({ id: reservationId, accountId, apiKeyId, model, tier: route.tier, endpoint: 'chat', source, holdInput: BigInt(estimate.promptTokens), holdOutput: BigInt(estimate.outputTokens), inputBound: route.inputBound, outputBound: route.outputBound });
+      const overhead = await ctx.overhead.get(model);
+      await ctx.billing.reserveCall({ id: reservationId, accountId, apiKeyId, model, tier: route.tier, endpoint: 'chat', source, holdInput: BigInt(estimate.promptTokens + (stream ? overhead.streamInputOverheadTokens : overhead.inputOverheadTokens)), holdOutput: BigInt(estimate.outputTokens), inputBound: route.inputBound, outputBound: route.outputBound });
       reserved = true;
     } catch (error) {
       if (error instanceof BillingError) return sendGatewayError(reply, new GatewayError(['insufficient_balance', 'negative_balance', 'key_limit_exceeded'].includes(error.code) ? 402 : 503, error.code === 'price_not_found' ? 'model_unavailable' : error.code, error.message, error.code === 'price_not_found' ? 'model_unavailable' : error.code, error.metadata));

@@ -94,7 +94,8 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       if (endpoint === 'messages') body.max_tokens = Math.min(body.max_tokens ?? estimateConfig.defaultOutputHold, estimateConfig.outputBound);
       if (endpoint === 'responses') body.max_output_tokens = Math.min(body.max_output_tokens ?? estimateConfig.outputBound, estimateConfig.outputBound);
       reservation = randomUUID();
-      await ctx.billing.reserveCall({ id: reservation, accountId: who.accountId, apiKeyId: who.keyId, endpoint, source: 'api', model, tier: route.tier, inputBound: route.inputBound, outputBound: route.outputBound, holdInput: BigInt(estimate.promptTokens), holdOutput: BigInt(estimate.outputTokens) });
+      const overhead = endpoint === 'embeddings' ? 0 : await ctx.overhead.get(model).then(value => body.stream ? value.streamInputOverheadTokens : value.inputOverheadTokens);
+    await ctx.billing.reserveCall({ id: reservation, accountId: who.accountId, apiKeyId: who.keyId, endpoint, source: 'api', model, tier: route.tier, inputBound: route.inputBound, outputBound: route.outputBound, holdInput: BigInt(estimate.promptTokens + overhead), holdOutput: BigInt(estimate.outputTokens) });
       reply.header('X-Generation-Id', `gen-${reservation}`);
     }
     if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');

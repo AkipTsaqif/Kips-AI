@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { estimateTextTokens } from '../../gateway/estimate.js';
 import type { FastifyInstance } from 'fastify';
 import { fixtureStream, pieces, usage } from '../../fixture.js';
 import type { AppContext } from '../../context.js';
@@ -18,6 +19,7 @@ type ModeResult = {
   latencyMs: number;
   ttftMs?: number | null;
   inputTokens?: number | null;
+  inputOverheadTokens?: number;
   outputTokens?: number | null;
   finishReason?: string | null;
   error?: string;
@@ -369,6 +371,23 @@ async function logResult(ctx: AppContext, ownerId: string, tier: Tier, model: st
 }
 
 export function registerOwnerModelTests(app: FastifyInstance, ctx: AppContext) {
+  app.get('/api/owner/model-overhead', { preHandler: ctx.requireOwner }, async () => {
+    const rows = await ctx.database.query('SELECT * FROM model_overhead ORDER BY model');
+    return { items: rows.rows.map(row => ({ model: row.model, inputOverheadTokens: row.input_overhead_tokens, streamInputOverheadTokens: row.stream_input_overhead_tokens, source: row.source, measuredAt: row.measured_at, updatedAt: row.updated_at })) };
+  });
+  app.put<{ Params: { model: string }; Body: { inputOverheadTokens: number; streamInputOverheadTokens: number } }>('/api/owner/model-overhead/:model', {
+    preHandler: [ctx.requireOrigin, ctx.requireOwner],
+    schema: { params: { type: 'object', required: ['model'], properties: { model: { type: 'string', minLength: 1, maxLength: 300 } } }, body: { type: 'object', additionalProperties: false, required: ['inputOverheadTokens', 'streamInputOverheadTokens'], properties: { inputOverheadTokens: { type: 'integer', minimum: 0, maximum: 1000000 }, streamInputOverheadTokens: { type: 'integer', minimum: 0, maximum: 1000000 } } } },
+  }, async request => {
+    await ctx.database.query(`INSERT INTO model_overhead (model,input_overhead_tokens,stream_input_overhead_tokens,source,updated_by) VALUES ($1,$2,$3,'manual',$4) ON CONFLICT (model) DO UPDATE SET input_overhead_tokens=EXCLUDED.input_overhead_tokens, stream_input_overhead_tokens=EXCLUDED.stream_input_overhead_tokens, source='manual', updated_at=clock_timestamp(), updated_by=EXCLUDED.updated_by`, [request.params.model, request.body.inputOverheadTokens, request.body.streamInputOverheadTokens, ctx.ownerId()]);
+    ctx.overhead.invalidate(request.params.model);
+    return { ok: true };
+  });
+  app.delete<{ Params: { model: string } }>('/api/owner/model-overhead/:model', { preHandler: [ctx.requireOrigin, ctx.requireOwner] }, async request => {
+    await ctx.database.query('DELETE FROM model_overhead WHERE model=$1', [request.params.model]);
+    ctx.overhead.invalidate(request.params.model);
+    return { ok: true };
+  });
   app.post<{ Body: { model: string; prompt?: string; mode?: RequestedMode } }>('/api/owner/model-tests', {
     preHandler: [ctx.requireOrigin, ctx.requireOwner],
     schema: {
@@ -396,6 +415,15 @@ export function registerOwnerModelTests(app: FastifyInstance, ctx: AppContext) {
     const ids: string[] = [];
     for (const mode of modes) {
       const result = await runMode(ctx, route, request.body.model, prompt, mode);
+      if (result.ok && result.inputTokens != null && mode !== 'tools') {
+        const measured = Math.max(0, result.inputTokens - estimateTextTokens(prompt) - 4);
+        result.inputOverheadTokens = measured;
+        if (measured <= 1_000_000) {
+          const column = mode === 'basic' ? 'input_overhead_tokens' : 'stream_input_overhead_tokens';
+          await ctx.database.query(`INSERT INTO model_overhead (model, ${column}, source, measured_at, updated_by) VALUES ($1,$2,'measured',clock_timestamp(),$3) ON CONFLICT (model) DO UPDATE SET ${column}=EXCLUDED.${column}, measured_at=clock_timestamp(), updated_at=clock_timestamp(), updated_by=EXCLUDED.updated_by WHERE model_overhead.source='measured'`, [request.body.model, measured, ctx.ownerId()]);
+          ctx.overhead.invalidate(request.body.model);
+        }
+      }
       results.push(result);
       ids.push(await logResult(ctx, ctx.ownerId()!, route.tier, request.body.model, result));
     }

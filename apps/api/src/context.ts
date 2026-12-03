@@ -1,4 +1,5 @@
 import { createAlertSettings } from './notify/settings.js';
+import { createOverheadStore } from './gateway/overhead.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Auth } from './auth/auth.js';
 import { createKeyStore } from './keys/keys.js';
@@ -56,6 +57,7 @@ export type AppContext = {
   auth: Auth;
   keys: ReturnType<typeof createKeyStore>;
   billing: ReturnType<typeof createBillingStore>;
+  overhead: ReturnType<typeof createOverheadStore>;
   alertSettings: ReturnType<typeof createAlertSettings>;
   limiter: ReturnType<typeof createAdmissionLimiter>;
   upstreams: UpstreamStore | undefined;
@@ -114,6 +116,7 @@ export function createAppContext(options: CreateAppOptions): AppContext {
 
   const keys = createKeyStore(database);
   const billing = createBillingStore(database, () => generationValue);
+  const overhead = createOverheadStore(database);
   const limiter = createAdmissionLimiter(options.limits ?? { requestsPerMinute: 60, concurrency: 4 });
   const activeControllers = new Set<AbortController>();
 
@@ -172,6 +175,7 @@ export function createAppContext(options: CreateAppOptions): AppContext {
     modelRoute,
     onDegraded: options.onDegraded,
     alerts: options.alerts,
+    overhead,
     fenceAlive: () => fenceIsAlive,
     generation: () => generationValue,
     activeControllers,

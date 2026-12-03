@@ -10,7 +10,7 @@ export function registerAccount(app: FastifyInstance, ctx: AppContext) {
       id: current.user.id,
       email: current.user.email,
       isOwner: Boolean(ctx.ownerId()) && current.user.id === ctx.ownerId(),
-      models: [...(await ctx.modelRoute())].map(([id, route]) => ({ id, tier: route.tier })),
+      models: await Promise.all([...(await ctx.modelRoute())].map(async ([id, route]) => ({ id, tier: route.tier, ...await ctx.overhead.get(id) }))),
     };
   });
 
