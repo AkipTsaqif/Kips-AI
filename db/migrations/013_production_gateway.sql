@@ -41,24 +41,30 @@ ALTER TABLE billing_reservation
 
 -- Rows written before this migration keep the old semantics; fill the new columns
 -- so the replacement CHECK is satisfiable for every historical row.
+-- The transition trigger rejects updates to terminal rows, so the controlled
+-- backfill runs with it disabled inside this migration's transaction.
+ALTER TABLE billing_reservation DISABLE TRIGGER billing_reservation_transition_guard;
 UPDATE billing_reservation SET hold_input = input_bound, hold_output = output_bound,
-  overage = GREATEST(COALESCE(charge, 0) - hold_amount, 0);
+  overage = CASE WHEN status = 'settled' THEN GREATEST(charge - hold_amount, 0) END;
+ALTER TABLE billing_reservation ENABLE TRIGGER billing_reservation_transition_guard;
 
-ALTER TABLE billing_reservation DROP CONSTRAINT IF EXISTS billing_reservation_check;
--- The original anonymous table CHECK is named billing_reservation_check1 once the
--- column CHECK on hold_amount was added; drop every check that still references
--- the bound comparison, by definition rather than by guessed name.
+-- Drop every pre-013 CHECK that ties usage, charge or hold to the tier bounds, by
+-- definition rather than by name (anonymous CHECKs get generated names):
+--   charge <= hold_amount, input/output_tokens <= bound, hold = (bounds) x multiplier.
 DO $$
 DECLARE constraint_name text;
 BEGIN
   FOR constraint_name IN
     SELECT conname FROM pg_constraint
      WHERE conrelid = 'billing_reservation'::regclass AND contype = 'c'
-       AND pg_get_constraintdef(oid) LIKE '%input_tokens <= input_bound%'
+       AND (pg_get_constraintdef(oid) LIKE '%input_tokens <= input_bound%'
+         OR pg_get_constraintdef(oid) LIKE '%charge <= hold_amount%'
+         OR (pg_get_constraintdef(oid) LIKE '%hold_amount%' AND pg_get_constraintdef(oid) LIKE '%input_bound%' AND pg_get_constraintdef(oid) NOT LIKE '%hold_input%'))
   LOOP
     EXECUTE format('ALTER TABLE billing_reservation DROP CONSTRAINT %I', constraint_name);
   END LOOP;
 END $$;
+ALTER TABLE billing_reservation ADD CONSTRAINT billing_reservation_charge_nonnegative CHECK (charge IS NULL OR charge >= 0);
 ALTER TABLE billing_reservation ADD CONSTRAINT billing_reservation_check CHECK (
   (status = 'settled' AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL AND charge IS NOT NULL
     AND charge::numeric = (input_tokens::numeric + output_tokens::numeric) * multiplier::numeric)
@@ -77,9 +83,9 @@ CREATE OR REPLACE FUNCTION billing_reservation_transition() RETURNS trigger LANG
 BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'billing reservations cannot be deleted'; END IF;
   IF OLD.status <> 'held' OR NEW.status NOT IN ('settled', 'released') OR
-     (NEW.id, NEW.user_id, NEW.model, NEW.price_version, NEW.multiplier, NEW.input_bound, NEW.output_bound, NEW.hold_amount, NEW.tier, NEW.source, NEW.endpoint, NEW.api_key_id)
+     (NEW.id, NEW.user_id, NEW.model, NEW.price_version, NEW.multiplier, NEW.input_bound, NEW.output_bound, NEW.hold_amount, NEW.tier, NEW.source, NEW.endpoint, NEW.api_key_id, NEW.hold_input, NEW.hold_output)
        IS DISTINCT FROM
-     (OLD.id, OLD.user_id, OLD.model, OLD.price_version, OLD.multiplier, OLD.input_bound, OLD.output_bound, OLD.hold_amount, OLD.tier, OLD.source, OLD.endpoint, OLD.api_key_id)
+     (OLD.id, OLD.user_id, OLD.model, OLD.price_version, OLD.multiplier, OLD.input_bound, OLD.output_bound, OLD.hold_amount, OLD.tier, OLD.source, OLD.endpoint, OLD.api_key_id, OLD.hold_input, OLD.hold_output)
   THEN RAISE EXCEPTION 'invalid billing reservation transition'; END IF;
   RETURN NEW;
 END $$;
