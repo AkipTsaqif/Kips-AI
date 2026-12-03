@@ -68,7 +68,7 @@ ALTER TABLE billing_reservation ADD CONSTRAINT billing_reservation_hold_check CH
   hold_amount::numeric = (COALESCE(hold_input, input_bound)::numeric + COALESCE(hold_output, output_bound)::numeric) * multiplier::numeric
 );
 ALTER TABLE billing_reservation ADD CONSTRAINT billing_reservation_overage_math CHECK (
-  overage IS NULL OR (charge IS NOT NULL AND overage = (charge::numeric - hold_amount::numeric)::bigint)
+  overage IS NULL OR (charge IS NOT NULL AND overage::numeric = GREATEST(charge::numeric - hold_amount::numeric, 0))
 );
 
 -- The frozen identity tuple grows with the new key/endpoint/hold columns. Usage
