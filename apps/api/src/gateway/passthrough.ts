@@ -1,3 +1,4 @@
+import { notifyAfterSettle } from './settle-alerts.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../context.js';
@@ -153,7 +154,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
         if (Buffer.byteLength(pending) > 1024 * 1024) { controller.abort(); throw new Error('stream event exceeds size limit'); }
       }
       if (pending.trim()) failed = true;
-      if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, stats(), controller.signal); terminal = true; }
+      if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { const settlement = await ctx.billing.settleUsage(reservation!, who.accountId, final, stats(), controller.signal); terminal = true; notifyAfterSettle(ctx, who.accountId, settlement); }
       if (!terminal && ctx.fenceAlive()) { healthError = failed ? 'upstream_error' : 'missing_usage'; await ctx.billing.releaseCall(reservation!, who.accountId, 'failed', stats(healthError)); terminal = true; }
       if (failed || !completed || !final) {
         const error = endpoint === 'messages' ? { type: 'error', error: { type: 'api_error', message: 'The upstream request failed.' } } : { type: 'error', code: 'upstream_error', message: 'The upstream request failed.' };
@@ -178,7 +179,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       finishReason = typeof result.stop_reason === 'string' ? result.stop_reason : typeof result.status === 'string' ? result.status : undefined;
       if (endpoint === 'responses') await remember(ctx, result.id, who.accountId, who.keyId, route.tier, reservation!);
       if (endpoint === 'embeddings') result.model = model;
-      await ctx.billing.settleUsage(reservation!, who.accountId, withMetadata(usage, result.usage), stats(), controller.signal); terminal = true;
+      const settlement = await ctx.billing.settleUsage(reservation!, who.accountId, withMetadata(usage, result.usage), stats(), controller.signal); terminal = true; notifyAfterSettle(ctx, who.accountId, settlement);
     }
     return reply.send(result);
   } catch (error) {

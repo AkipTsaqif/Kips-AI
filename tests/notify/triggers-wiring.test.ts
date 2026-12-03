@@ -5,7 +5,8 @@ import { setup } from '../helpers/setup.js';
 import { SYNTHETIC_MERCHANT_QRIS } from '../helpers/synthetic-qris.js';
 import { createApp } from '../../apps/api/src/app.js';
 import { createAlertService } from '../../apps/api/src/notify/alerts.js';
-import { createAlertTriggers, OVERAGE_SPIKE_TOKENS } from '../../apps/api/src/notify/triggers.js';
+import { createAlertTriggers } from '../../apps/api/src/notify/triggers.js';
+import { DEFAULT_OVERAGE_SPIKE_TOKENS } from '../../apps/api/src/notify/settings.js';
 
 const f = await setup();
 const origin = 'http://127.0.0.1:3000';
@@ -27,7 +28,7 @@ before(async () => {
   await f.database.query('INSERT INTO billing_price(model,multiplier,owner_id) VALUES ($1,1000000,$2)', ['fixture-model', user.id]);
   server = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ id: 'upstream', object: 'chat.completion', model: 'fixture-model', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: OVERAGE_SPIKE_TOKENS + 2000, completion_tokens: 1, total_tokens: OVERAGE_SPIKE_TOKENS + 2001 } }));
+    res.end(JSON.stringify({ id: 'upstream', object: 'chat.completion', model: 'fixture-model', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: DEFAULT_OVERAGE_SPIKE_TOKENS + 2000, completion_tokens: 1, total_tokens: DEFAULT_OVERAGE_SPIKE_TOKENS + 2001 } }));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;
@@ -65,7 +66,7 @@ test('settlement creates deduplicated masked negative balance and overage alerts
   assert.ok(!JSON.stringify(negative[0]).includes(prompt));
   const overage = await waitFor('overage_spike');
   assert.equal(overage.length, 1);
-  assert.ok(overage[0].payload.overageTokens >= OVERAGE_SPIKE_TOKENS);
+  assert.ok(overage[0].payload.overageTokens >= DEFAULT_OVERAGE_SPIKE_TOKENS);
   await fund();
   assert.equal((await chat()).status, 200);
   // Wait for the second settlement's fire-and-forget callbacks to run.

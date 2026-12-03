@@ -1,3 +1,4 @@
+import { createAlertSettings } from './notify/settings.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Auth } from './auth/auth.js';
 import { createKeyStore } from './keys/keys.js';
@@ -55,6 +56,7 @@ export type AppContext = {
   auth: Auth;
   keys: ReturnType<typeof createKeyStore>;
   billing: ReturnType<typeof createBillingStore>;
+  alertSettings: ReturnType<typeof createAlertSettings>;
   limiter: ReturnType<typeof createAdmissionLimiter>;
   upstreams: UpstreamStore | undefined;
   omniRoute: OmniRouteConfig | undefined;
@@ -160,6 +162,7 @@ export function createAppContext(options: CreateAppOptions): AppContext {
     auth,
     keys,
     billing,
+    alertSettings: createAlertSettings(database),
     limiter,
     upstreams,
     omniRoute,

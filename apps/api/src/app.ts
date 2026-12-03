@@ -94,7 +94,7 @@ export function createApp(options: CreateAppOptions) {
   registerOwnerMerchant(app, ctx);
   registerOwnerTopup(app, ctx);
   registerOwnerPricing(app, ctx);
-  registerOwnerAlertRoutes(app, { database: ctx.database, requireOwner: ctx.requireOwner, requireOrigin: ctx.requireOrigin });
+  registerOwnerAlertRoutes(app, { database: ctx.database, alertSettings: ctx.alertSettings, ownerId: ctx.ownerId, requireOwner: ctx.requireOwner, requireOrigin: ctx.requireOrigin });
   registerKeys(app, ctx);
   registerModels(app, ctx);
   registerPlayground(app, ctx);

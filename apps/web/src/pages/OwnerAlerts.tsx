@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { alertsApi, type AlertKind, type AlertPayload, type OwnerAlert } from '../api-alerts.js';
+import { alertSettingsApi, type AlertSettings } from '../api-alert-settings.js';
 import { ApiError } from '../api.js';
 import { formatDate, formatDateTitle } from '../format.js';
 import { useGuardedAction } from '../hooks/useGuardedAction.js';
@@ -65,6 +66,45 @@ function AlertRow({ alert, boundary, onAcknowledged }: { alert: OwnerAlert; boun
   </li>;
 }
 
+function AlertSettingsCard({ boundary }: { boundary: VerifiedPortal['boundary'] }) {
+  const [settings, setSettings] = useState<AlertSettings | null>(null);
+  const [threshold, setThreshold] = useState('');
+  const [notice, setNotice] = useState('');
+  const [failed, setFailed] = useState(false);
+  const action = useGuardedAction(boundary);
+  const latest = useLatest(boundary);
+  useEffect(() => {
+    const ticket = latest.begin();
+    void alertSettingsApi.get().then(result => {
+      if (!ticket.isLatest()) return;
+      const value = result.current ?? result.defaults;
+      setSettings(value); setThreshold(String(value.overageSpikeTokens));
+    }).catch(error => { if (ticket.isLatest()) { setFailed(true); setNotice(errorText(error)); } });
+  }, []);
+  function save() {
+    if (!settings) return;
+    const value = Number(threshold);
+    if (!threshold.trim() || !Number.isInteger(value) || value < 0 || value > 1_000_000_000_000) { setFailed(true); setNotice('Enter a whole number from 0 to 1000000000000.'); return; }
+    setNotice('');
+    void action.run(async () => {
+      try {
+        await alertSettingsApi.save({ ...settings, overageSpikeTokens: value });
+        if (boundary.isCurrent()) { setFailed(false); setNotice('Alert settings saved.'); }
+      } catch (error) { if (boundary.isCurrent()) { setFailed(true); setNotice(errorText(error)); } }
+    });
+  }
+  return <Card className="space-y-4 p-4"><h2 className="text-lg font-semibold">Alert settings</h2>
+    {notice && <Notice variant={failed ? 'error' : 'success'}>{notice}</Notice>}
+    {settings && <div className="space-y-3">
+      <label className="flex gap-2"><input type="checkbox" checked={settings.negativeBalanceAlertsEnabled} onChange={event => setSettings({ ...settings, negativeBalanceAlertsEnabled: event.target.checked })} />Negative balance alerts</label>
+      <label className="flex gap-2"><input type="checkbox" checked={settings.overageAlertsEnabled} onChange={event => setSettings({ ...settings, overageAlertsEnabled: event.target.checked })} />Large overage alerts</label>
+      <label className="block">Overage alert threshold (tokens charged)<input className="block border p-2" type="number" min="0" max="1000000000000" step="1" value={threshold} onChange={event => setThreshold(event.target.value)} /></label>
+      <p className="text-sm text-muted-foreground">Before a call, Kips holds an estimate. If a single call uses more than the hold by at least this many tokens charged (tokens × model multiplier), you get an alert. 0 turns the threshold off.</p>
+      <Button type="button" disabled={action.pending} onClick={save}>Save settings</Button>
+    </div>}
+  </Card>;
+}
+
 export function OwnerAlerts({ boundary, checking, error }: VerifiedPortal) {
   const [showAcknowledged, setShowAcknowledged] = useState(false);
   const [alerts, setAlerts] = useState<OwnerAlert[]>([]);
@@ -120,6 +160,7 @@ export function OwnerAlerts({ boundary, checking, error }: VerifiedPortal) {
     <section className="min-w-0 space-y-6">
       <PageHeader title="Owner alerts" description="Review service health, payments, and balance alerts for Kips AI." actions={<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</Button>{openAlerts.length > 0 && <Button type="button" disabled={acknowledgingAll || action.pending} onClick={acknowledgeAll}>{acknowledgingAll || action.pending ? 'Acknowledging…' : 'Acknowledge all'}</Button>}</div>} />
       {error && <Notice variant="error">{error}</Notice>}
+      <AlertSettingsCard boundary={boundary} />
       {loadError && <Notice variant="error">{loadError}</Notice>}
       {actionError && <Notice variant="error">{actionError}</Notice>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showAcknowledged} onChange={event => setShowAcknowledged(event.target.checked)} />Show acknowledged</label>

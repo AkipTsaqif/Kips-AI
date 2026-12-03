@@ -2,9 +2,6 @@ import type { AlertKind, AlertPayload } from './alerts.js';
 
 /** Five consecutive upstream failures mark a model degraded. */
 export const MODEL_DEGRADED_FAILURE_THRESHOLD = 5;
-/** A single settlement overage of 100,000 charged tokens is noteworthy. */
-export const OVERAGE_SPIKE_TOKENS = 100_000;
-export const OVERAGE_SPIKE_THRESHOLD = 10000;
 type AlertSink = { raise(kind: AlertKind, dedupeKey: string, payload: AlertPayload): Promise<{ created: boolean }> };
 export function maskEmail(email: string): string {
   const [local, domain, ...extra] = email.split('@');

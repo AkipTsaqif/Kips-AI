@@ -12,7 +12,6 @@ import {
 } from '../../apps/api/src/notify/alerts.js';
 import {
   MODEL_DEGRADED_FAILURE_THRESHOLD,
-  OVERAGE_SPIKE_THRESHOLD,
   createAlertTriggers,
   maskEmail,
 } from '../../apps/api/src/notify/triggers.js';
@@ -99,7 +98,7 @@ before(async () => {
     '012_playground.sql',
     '013_production_gateway.sql',
     '014_model_test_kind.sql',
-    '015_key_usage_index.sql', '016_responses_routing.sql',
+    '015_key_usage_index.sql', '016_responses_routing.sql', '017_alert_settings.sql',
   ]) {
     await database.query(await readFile(`db/migrations/${file}`, 'utf8'));
   }
@@ -323,7 +322,6 @@ test('alert triggers use stable dedupe keys, masked email, and documented thresh
   const triggers = createAlertTriggers(sink);
 
   assert.equal(MODEL_DEGRADED_FAILURE_THRESHOLD, 5);
-  assert.equal(OVERAGE_SPIKE_THRESHOLD, 10000);
   assert.equal(maskEmail('alice@example.com'), 'a***@e***.com');
   assert.equal(maskEmail('alice@sub.example.co.uk'), 'a***@s***.example.co.uk');
   assert.equal(maskEmail('not-an-email'), '[masked]');
