@@ -23,6 +23,7 @@ export function formatAlert(kind: AlertKind, payload: AlertPayload): string {
 export function createAlertService({ database, telegram, now = () => new Date() }: { database: Pool; telegram?: { botToken: string; chatId: string; baseURL?: string; fetchImpl?: typeof fetch }; now?: () => Date }) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let running = false;
+  let controller: AbortController | undefined;
   let lastSend = -Infinity;
   const retryAt = new Map<string, number>();
   async function raise(kind: AlertKind, dedupeKey: string, payload: AlertPayload) {
@@ -46,6 +47,8 @@ export function createAlertService({ database, telegram, now = () => new Date() 
   async function flushTelegram(): Promise<void> {
     if (!telegram || running) return;
     running = true;
+    controller = new AbortController();
+    const signal = AbortSignal.any([AbortSignal.timeout(10000), controller.signal]);
     try {
       const result = await database.query('SELECT id, kind, payload, telegram_attempts FROM owner_alert WHERE acknowledged_at IS NULL AND telegram_sent_at IS NULL AND telegram_attempts < 5 ORDER BY created_at, id LIMIT 20');
       for (const row of result.rows) {
@@ -58,15 +61,15 @@ export function createAlertService({ database, telegram, now = () => new Date() 
         if (!claimed.rows.length) continue;
         lastSend = now().getTime();
         try {
-          const response = await (telegram.fetchImpl ?? fetch)(`${(telegram.baseURL ?? 'https://api.telegram.org').replace(/\/$/, '')}/bot${telegram.botToken}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: telegram.chatId, text: formatAlert(row.kind as AlertKind, row.payload) }) });
+          const response = await (telegram.fetchImpl ?? fetch)(`${(telegram.baseURL ?? 'https://api.telegram.org').replace(/\/$/, '')}/bot${telegram.botToken}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: telegram.chatId, text: formatAlert(row.kind as AlertKind, row.payload) }), signal });
           if (!response.ok) throw new Error('send failed');
           await database.query('UPDATE owner_alert SET telegram_sent_at = $2 WHERE id = $1', [row.id, now()]);
           retryAt.delete(row.id);
         } catch { retryAt.set(row.id, now().getTime() + Math.min(300000, 1000 * 2 ** (claimed.rows[0].telegram_attempts - 1))); }
       }
-    } catch { /* Notifications must never disrupt callers. */ } finally { running = false; }
+    } catch { /* Notifications must never disrupt callers. */ } finally { controller = undefined; running = false; }
   }
   function start(intervalMs = 30000) { if (!timer) { timer = setInterval(() => { void flushTelegram(); }, intervalMs); timer.unref(); } }
-  function stop() { if (timer) clearInterval(timer); timer = undefined; }
+  function stop() { if (timer) clearInterval(timer); timer = undefined; controller?.abort(); }
   return { raise, list, acknowledge, acknowledgeAll, flushTelegram, start, stop };
 }

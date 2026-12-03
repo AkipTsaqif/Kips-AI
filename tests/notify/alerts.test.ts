@@ -26,6 +26,29 @@ test('alert formatting redacts secrets and limits free text', () => {
   assert(text.length < 180);
 });
 
+test('stopping aborts a stalled Telegram send', async () => {
+  const server = createServer(() => {});
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('missing address');
+  let attempts = 0;
+  const db = { query: async (sql: string) => sql.startsWith('SELECT') ? { rows: [{ id: 'a', kind: 'upstream_unreachable', payload: {}, telegram_attempts: 0 }] } : { rows: [{ telegram_attempts: ++attempts }] } } as unknown as pg.Pool;
+  const service = createAlertService({ database: db, telegram: { botToken: 'x', chatId: 'x', baseURL: `http://127.0.0.1:${address.port}` } });
+  try {
+    const received = once(server, 'request');
+    const sending = service.flushTelegram();
+    await received;
+    service.stop();
+    await sending;
+    assert.equal(attempts, 1);
+  } finally {
+    service.stop();
+    server.closeAllConnections();
+    await closeServer(server);
+  }
+});
+
 type TelegramRequest = {
   path: string;
   body: Record<string, unknown>;
