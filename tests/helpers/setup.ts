@@ -23,6 +23,7 @@ export async function setup(options: { omitTopupRate?: boolean; omitMerchantQris
     await database.query(await readFile('db/migrations/010_upstream_tiers.sql', 'utf8'));
     if (!options.omitTopupRate) await database.query(await readFile('db/migrations/011_tier_balances.sql', 'utf8'));
     if (!options.omitTopupRate) await database.query(await readFile('db/migrations/012_playground.sql', 'utf8'));
+    if (!options.omitTopupRate) await database.query(await readFile('db/migrations/013_production_gateway.sql', 'utf8'));
   }
   const messages: { to: string; subject: string; url: string }[] = [];
   const baseURL = 'http://127.0.0.1:3000';

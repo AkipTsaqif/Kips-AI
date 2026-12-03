@@ -9,6 +9,7 @@ case "$suite" in
   gateway) testpath=gateway/integration ;;
   upstream-tiers) testpath=gateway/upstream-tiers ;;
   playground) testpath=gateway/playground ;;
+  production-gateway) testpath=billing/production-gateway ;;
   e2e) testpath=e2e/customer-flow ;;
   portal-flow) testpath=e2e/portal-flow ;;
   merchant-qris) testpath=payments/merchant-qris ;;
