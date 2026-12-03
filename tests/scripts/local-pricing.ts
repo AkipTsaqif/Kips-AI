@@ -1,5 +1,6 @@
 // Local disposable runner, invoked only by local-pricing.sh with its fresh container.
 import pg from 'pg';
+import { SYNTHETIC_MERCHANT_QRIS } from '../helpers/synthetic-qris.js';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'vite';
@@ -20,8 +21,9 @@ let api: ReturnType<typeof createApp> | undefined;
 let vite: Awaited<ReturnType<typeof createServer>> | undefined;
 try {
   if ((await database.query("SELECT 1 FROM pg_tables WHERE schemaname = 'public' LIMIT 1")).rowCount) throw new Error('Database must be empty');
-  await database.query(await readFile('db/migrations/001_identity.sql', 'utf8'));
-  await database.query(await readFile('db/migrations/002_billing.sql', 'utf8'));
+  for (const name of ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances', '012_playground']) {
+    await database.query(await readFile(`db/migrations/${name}.sql`, 'utf8'));
+  }
   const mail: string[] = [];
   const auth = createAuth(database, baseURL, randomBytes(32).toString('hex'), { clientId: 'local-fixture', clientSecret: 'local-fixture' }, { async send(_to, _subject, url) { mail.push(url); } });
   const password = process.env.LOCAL_PRICING_PASSWORD || randomBytes(18).toString('base64url');
@@ -31,7 +33,7 @@ try {
   await auth.api.signUpEmail({ body: { name: 'Local customer', email: 'customer@local.invalid', password } });
   const customerVerify = new URL(mail.pop()!);
   await auth.api.verifyEmail({ query: { token: customerVerify.searchParams.get('token')! } });
-  api = createApp({ auth, database, baseURL, ownerAccountId: owner.user.id });
+  api = createApp({ auth, database, baseURL, ownerAccountId: owner.user.id, payments: { minIdr: 1000, maxIdr: 100000, presets: [10000, 50000], creditsPerIdr: 1000n, manualShopeePay: { staticPayload: SYNTHETIC_MERCHANT_QRIS, demo: true } } });
   const apiURL = await api.listen({ host: '127.0.0.1', port: 0 });
   vite = await createServer({ configFile: 'apps/web/vite.config.ts', envDir: false, server: { host: '127.0.0.1', port: 4178, strictPort: true, proxy: { '/api': apiURL, '/v1': apiURL } } });
   await vite.listen();

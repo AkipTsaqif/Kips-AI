@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { build } from 'vite';
 import { request as httpRequest } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
 import OpenAI from 'openai';
@@ -13,7 +13,7 @@ const verification = new URL(fixture.messages[0].url);
 await fixture.auth.api.verifyEmail({ query: { token: verification.searchParams.get('token')! } });
 const { key } = await fixture.keys.create(user.user.id);
 await fixture.database.query("INSERT INTO billing_price (model, multiplier, owner_id) VALUES ('fixture-enabled', 1000000, $1)", [user.user.id]);
-const app = fixture.createTestApp();
+let app = fixture.createTestApp();
 let baseURL: string;
 let client: OpenAI;
 const body = { model: 'fixture-enabled', messages: [{ role: 'user' as const, content: 'Hi' }] };
@@ -50,6 +50,7 @@ test('zero funds rejects before executing the fixture', async () => {
   assert.equal((await fixture.database.query('SELECT count(*) FROM billing_reservation')).rows[0].count, '0');
   // Explicit test funding is confined to this disposable database.
   await fixture.database.query('UPDATE customer_balance SET credits = 1000000000 WHERE user_id = $1', [user.user.id]);
+  await fixture.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE tier = 'regular' AND user_id = $1", [user.user.id]);
 });
 
 test('returns validated buffered JSON and usage', async () => {
@@ -96,6 +97,7 @@ test('default fixture streams with and without usage and ends with the sentinel'
 });
 
 test('incomplete fixture stream releases its hold without charging', async () => {
+  await app.close();
   const emptyApp = fixture.createTestApp(async function* () {});
   try {
     const url = `${await emptyApp.listen({ host: '127.0.0.1', port: 0 })}/v1`;
@@ -103,10 +105,11 @@ test('incomplete fixture stream releases its hold without charging', async () =>
     await assert.rejects(rawStream(url, true));
     assert.equal((await fixture.database.query("SELECT count(*) FROM billing_ledger WHERE kind = 'charge'")).rows[0].count, before);
     assert.equal((await fixture.database.query("SELECT status FROM billing_reservation ORDER BY ctid DESC LIMIT 1")).rows[0].status, 'released');
-  } finally { await emptyApp.close(); }
+  } finally { await emptyApp.close(); app = fixture.createTestApp(); baseURL = `${await app.listen({ host: '127.0.0.1', port: 0 })}/v1`; }
 });
 
 test('streams incrementally before the upstream finishes', { timeout: 5000 }, async () => {
+  await app.close();
   let release!: () => void;
   let entered!: () => void;
   const waiting = new Promise<void>((resolve) => { entered = resolve; });
@@ -142,7 +145,7 @@ test('streams incrementally before the upstream finishes', { timeout: 5000 }, as
     assert.deepEqual(rest[2].usage, usage);
     assert.deepEqual(rest[2].choices, []);
     assert.equal((await fixture.database.query("SELECT amount FROM billing_ledger WHERE kind = 'charge' ORDER BY created_at DESC LIMIT 1")).rows[0].amount, '-5000000');
-  } finally { clearTimeout(timeout); release(); controller.abort(); await gatedApp.close(); }
+  } finally { clearTimeout(timeout); release(); controller.abort(); await gatedApp.close(); app = fixture.createTestApp(); baseURL = `${await app.listen({ host: '127.0.0.1', port: 0 })}/v1`; }
 });
 
 test('disconnect while reservation waits releases the acquired hold', { timeout: 10000 }, async () => {
@@ -184,8 +187,8 @@ test('unrepresentable stored price rejects admission without a reservation', asy
 });
 
 test('production CSS contains used Tailwind utility', async () => {
-  execFileSync('npm', ['run', 'build'], { stdio: 'pipe' });
+  await build({ configFile: 'apps/web/vite.config.ts', logLevel: 'silent' });
   const files = await readdir('dist/web/assets');
   const css = await Promise.all(files.filter((file) => file.endsWith('.css')).map((file) => readFile(`dist/web/assets/${file}`, 'utf8')));
-  assert.ok(css.some((content) => content.includes('.p-8{')));
+  assert.ok(css.some((content) => content.includes('.flex-wrap{')));
 });

@@ -10,9 +10,11 @@ import { createBillingStore } from '../../apps/api/src/billing/store.js';
     assert.equal((await db.query("SELECT 1 FROM pg_tables WHERE schemaname = 'public'")).rowCount, 0);
     await db.query(await readFile('db/migrations/001_identity.sql', 'utf8'));
     await db.query(await readFile('db/migrations/002_billing.sql', 'utf8'));
+    for (const file of ['003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances', '012_playground']) await db.query(await readFile(`db/migrations/${file}.sql`, 'utf8'));
     await db.query(`INSERT INTO "user" (id, name, email, "emailVerified") VALUES ('owner', 'Owner', 'owner@test.invalid', true), ('customer', 'Customer', 'customer@test.invalid', true)`);
     // Funding is deliberately test-only and the database is disposable.
     await db.query("UPDATE customer_balance SET credits = 10000000 WHERE user_id = 'customer'");
+    await db.query("UPDATE customer_tier_balance SET credits = 10000000 WHERE user_id = 'customer' AND tier = 'regular'");
     await db.query("INSERT INTO billing_ledger (id, user_id, amount, kind) VALUES ('test-funding', 'customer', 10000000, 'funding')");
     const store = createBillingStore(db);
     await store.setPrice('fixture-enabled', 1000000n, 'owner');

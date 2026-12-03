@@ -1,0 +1,15 @@
+.git
+.gitignore
+node_modules
+dist
+coverage
+test-results
+playwright-report
+.env
+.env.*
+*.log
+
+.pi
+*.dump
+*.pem
+*.key

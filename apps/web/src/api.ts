@@ -1,0 +1,110 @@
+export type MerchantQrisEntry = { version: string; merchantName: string; merchantCity: string; ownerAccountId: string; effectiveAt: string };
+export type Account = { id: string; email: string; isOwner: boolean; models: { id: string; tier: Tier }[] };
+export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
+export type Tier = 'regular' | 'premium' | 'unrestricted';
+export type UpstreamConnection = { tier: Tier; baseURL: string; apiKeyLast4: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number; models: string[]; modelsRefreshedAt: string | null; lastError: string | null; lastCheckedAt: string | null; updatedAt: string };
+export type UpstreamOverview = { available: boolean; envOverride: boolean; customerTier: Tier; duplicates: string[]; tiers: { tier: Tier; connection: UpstreamConnection | null }[] };
+export type UpstreamInput = { baseURL: string; apiKey?: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number };
+export const tiers: Tier[] = ['regular', 'premium', 'unrestricted'];
+export const tierLabel = (tier: Tier) => tier[0].toUpperCase() + tier.slice(1);
+export type TopupRate = { tier: Tier; version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
+export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
+export type Key = { id: string; created_at: string; revoked_at: string | null };
+export type Call = { tier: Tier; source?: 'api' | 'playground'; requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
+export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired';
+export type Order = { tier?: Tier; id: string; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
+export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+export type PlaygroundReply = { id: string; model: string; choices: { message: { role: 'assistant'; content: string }; finish_reason: string }[]; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }; kips: { tier: Tier | null; latencyMs: number } };
+export type ModelTest = { id: string; tier: Tier; model: string; ok: boolean; latencyMs: number; inputTokens?: number | null; outputTokens?: number | null; finishReason?: string | null; error?: string | null; reply?: string; replyPreview?: string | null; createdAt?: string };
+export type Page<T> = { items: T[]; nextCursor: string | null };
+export type OwnerPaymentOrder = { tier?: Tier; orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
+export type OwnerPaymentOrders = { items: OwnerPaymentOrder[]; nextCursor?: string | null };
+
+export class ApiError extends Error {
+  status: number;
+  serverError?: string;
+  code?: string;
+
+  constructor(status: number, serverError?: string, code?: string) {
+    super(`Request failed (${status}). Please try again.`);
+    this.name = 'ApiError';
+    this.status = status;
+    this.serverError = serverError;
+    this.code = code;
+  }
+}
+
+let sessionGeneration = 0;
+
+export function advanceSessionGeneration() { return ++sessionGeneration; }
+export function currentSessionGeneration() { return sessionGeneration; }
+
+async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+  const generation = sessionGeneration;
+  const response = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (response.status === 401 && path !== '/api/auth/get-session' && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<number>('portal:unauthorized', { detail: generation }));
+  }
+  if (!response.ok) {
+    let serverError: string | undefined;
+    let code: string | undefined;
+    try {
+      const body: unknown = await response.json();
+      if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+        serverError = body.error;
+      }
+      if (body && typeof body === 'object' && 'code' in body && typeof body.code === 'string') code = body.code;
+    } catch {
+      // Error responses need not contain JSON.
+    }
+    throw new ApiError(response.status, serverError, code);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+const page = (path: string, cursor?: string) => `${path}?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+
+export const api = {
+  account: () => request<Account>('/api/account'),
+  prices: () => request<Price[]>('/api/owner/prices'),
+  upstreams: () => request<UpstreamOverview>('/api/owner/upstreams'),
+  testModel: (model: string, prompt?: string) => request<ModelTest>('/api/owner/model-tests', 'POST', prompt ? { model, prompt } : { model }),
+  modelTests: () => request<{ items: ModelTest[] }>('/api/owner/model-tests'),
+  playground: (model: string, messages: ChatMessage[]) => request<PlaygroundReply>('/api/playground/completions', 'POST', { model, messages }),
+  saveUpstream: (tier: Tier, input: UpstreamInput) => request<UpstreamConnection>(`/api/owner/upstreams/${tier}`, 'PUT', input),
+  refreshUpstream: (tier: Tier) => request<UpstreamConnection>(`/api/owner/upstreams/${tier}/refresh`, 'POST', {}),
+  removeUpstream: (tier: Tier) => request<void>(`/api/owner/upstreams/${tier}`, 'DELETE'),
+  setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
+  merchantQris: () => request<{ current: (MerchantQrisEntry & { payload: string }) | null; history: MerchantQrisEntry[]; usingDemo: boolean }>('/api/owner/merchant-qris'),
+  setMerchantQris: (payload: string) => request<{ version: string; merchantName: string; effectiveAt: string }>('/api/owner/merchant-qris', 'POST', { payload }),
+  topupRate: () => request<{ tiers: Record<Tier, { current: TopupRate | null; history: TopupRate[] }>; current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),
+  setTopupRate: (tier: Tier, idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { tier, idrPerMillionTokens }),
+  linkGoogle: () => request<{ url: string }>('/api/auth/link-social', 'POST', { provider: 'google', callbackURL: location.origin }),
+  session: () => request<Session>('/api/auth/get-session'),
+  auth: <T = unknown>(action: string, body: object) => request<T>(`/api/auth/${action}`, 'POST', body),
+  keys: () => request<Key[]>('/api/keys'),
+  createKey: () => request<{ id: string; key: string }>('/api/keys', 'POST', {}),
+  revokeKey: (id: string) => request<void>(`/api/keys/${encodeURIComponent(id)}`, 'DELETE'),
+  balance: () => request<{ balances: Record<Tier, string>; availableCredits: string }>('/api/balance'),
+  options: () => request<{ presetAmountsIdr: number[]; minAmountIdr: number; maxAmountIdr: number; tokensRates: Record<Tier, { idrPerMillionTokens: number } | null>; tokensRate: { idrPerMillionTokens: number } | null }>('/api/payments/options'),
+  quote: (amountIdr: number, tier?: Tier) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr, tier }),
+  createOrder: (quoteId: string) => request<Order>('/api/payments/orders', 'POST', { quoteId }),
+  order: (id: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}`),
+  claimOrder: (id: string) => request<{claimId: string}>(`/api/payments/orders/${encodeURIComponent(id)}/claim`, 'POST', {}),
+  paymentContact: () => request<{ whatsappNumber: string | null }>('/api/payments/contact'),
+  ownerPaymentContact: () => request<{ whatsappNumber: string | null }>('/api/owner/payment-contact'),
+  setOwnerPaymentContact: (whatsappNumber: string) => request<{ whatsappNumber: string | null }>('/api/owner/payment-contact', 'POST', { whatsappNumber }),
+  orders: (cursor?: string) => request<Page<Order>>(page('/api/payments/orders', cursor)),
+  calls: (cursor?: string) => request<Page<Call>>(page('/api/history/calls', cursor)),
+  ownerPaymentOrders: (cursor?: string) => request<OwnerPaymentOrders>(page('/api/owner/payments/orders', cursor)),
+  approveOwnerOrder: (orderId: string, amountIdr: number, transactionRef?: string) => request<{status: string}>(`/api/owner/payments/orders/${encodeURIComponent(orderId)}/approve`, 'POST', transactionRef ? { amountIdr, transactionRef } : { amountIdr }),
+};
+
+export function isCurrentSessionGeneration(generation: number) { return generation === sessionGeneration; }
