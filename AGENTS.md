@@ -1,6 +1,8 @@
+Vault slug: kips-ai
+
 # Local process ownership
 
-These rules apply to every agent, subagent and test helper working in this repository. Pi and unrelated user jobs run under `node.exe` on this workstation.
+These rules apply to every agent, subagent and test helper working in this repository. Pi and unrelated user jobs run under `node` (`node.exe` on Windows) on these workstations.
 
 - Never stop processes by executable name, command-line pattern or port. A listener on a test port does not belong to this task merely because the port matches.
 - Prefer loopback listeners bound to port `0`. Where a fixed port is required, fail if it is occupied; do not reuse or stop the existing service.
