@@ -9,6 +9,7 @@ import './globals.css';
 
 import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
+import { OwnerModels } from './pages/OwnerModels.js';
 import { usePortalSession } from './usePortalSession.js';
 import { Overview } from './pages/Overview.js';
 import { Usage } from './pages/Usage.js';
@@ -50,6 +51,7 @@ function App() {
   return <div onClick={navigate}><Workspace key={account.session.user.id} path={path} {...account}>
     {path === '/owner/pricing' ? <OwnerPricing {...account} />
       : path === '/owner/payments' ? <OwnerPayments {...account} />
+      : path === '/owner/models' ? <OwnerModels {...account} />
       : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : <Overview {...account} />}
   </Workspace></div>;
 }

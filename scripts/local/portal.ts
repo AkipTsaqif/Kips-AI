@@ -6,9 +6,10 @@ import { createApp } from '../../apps/api/src/app.js';
 import { createAuth } from '../../apps/api/src/auth/auth.js';
 import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
 
-type LocalOptions = { databaseURL: string; origin: string; host: string; port: number; password: string; authSecret: string };
+// upstreamSecret encrypts owner-entered OmniRoute keys (Owner models page).
+type LocalOptions = { databaseURL: string; origin: string; host: string; port: number; password: string; authSecret: string; upstreamSecret?: string };
 const root = new URL('../../', import.meta.url);
-const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount'];
+const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers'];
 
 export async function prepare(db: pg.Pool) {
   const client = await db.connect();
@@ -20,7 +21,7 @@ export async function prepare(db: pg.Pool) {
       const objects = await client.query("SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace LIMIT 1");
       if (objects.rowCount) throw new Error('Refusing a nonempty database without the local rehearsal marker');
       for (const name of migrations) await client.query(await readFile(new URL(`db/migrations/${name}.sql`, root), 'utf8'));
-      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (9)");
+      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (10)");
     } else if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=6')).rowCount) {
       const rate = await client.query("SELECT to_regclass('public.payment_topup_rate') AS rate");
       if (!rate.rows[0].rate) await client.query(await readFile(new URL('db/migrations/007_topup_rate.sql', root), 'utf8'));
@@ -35,7 +36,12 @@ export async function prepare(db: pg.Pool) {
       const contact = await client.query("SELECT to_regclass('public.payment_contact') AS contact");
       if (!contact.rows[0].contact) await client.query(await readFile(new URL('db/migrations/009_manual_unique_amount.sql', root), 'utf8'));
       await client.query('UPDATE kips_local_rehearsal SET version=9 WHERE version=8');
-    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=9')).rowCount) throw new Error('Unsupported rehearsal database version');
+    }
+    if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=9')).rowCount) {
+      const tiers = await client.query("SELECT to_regclass('public.upstream_tier') AS tiers");
+      if (!tiers.rows[0].tiers) await client.query(await readFile(new URL('db/migrations/010_upstream_tiers.sql', root), 'utf8'));
+      await client.query('UPDATE kips_local_rehearsal SET version=10 WHERE version=9');
+    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=10')).rowCount) throw new Error('Unsupported rehearsal database version');
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }
@@ -78,7 +84,7 @@ export async function startLocalPortal(options: LocalOptions) {
     const ownerAccountId = await account(demoEmails[0], 'Local owner');
     await account(demoEmails[1], 'Local customer');
     await db.query('INSERT INTO billing_price(model,multiplier,owner_id) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM billing_price WHERE model=$1)', [omniRoute?.model ?? 'fixture-enabled', omniRoute ? 1000 : 1000000, ownerAccountId]);
-    app = createApp({auth,database:db,baseURL:origin,ownerAccountId,omniRoute, payments:{minIdr:1000,maxIdr:100000,presets:[10000,50000],creditsPerIdr:1000n,manualShopeePay:{staticPayload:SYNTHETIC_MERCHANT_QRIS,demo:true}}});
+    app = createApp({auth,database:db,baseURL:origin,ownerAccountId,omniRoute,upstreamSecret:options.upstreamSecret ?? process.env.KIPS_UPSTREAM_SECRET ?? authSecret, payments:{minIdr:1000,maxIdr:100000,presets:[10000,50000],creditsPerIdr:1000n,manualShopeePay:{staticPayload:SYNTHETIC_MERCHANT_QRIS,demo:true}}});
     app.addHook('onRequest', async (req,reply) => {
       if (req.headers.host !== url.host) return reply.code(403).send({error:'Use the printed loopback URL'});
       if (['/api/auth/sign-in/social','/api/auth/link-social'].includes(req.url.split('?')[0])) return reply.code(503).send({error:'Google login is disabled in local rehearsal'});

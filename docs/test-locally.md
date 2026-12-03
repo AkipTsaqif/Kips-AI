@@ -7,7 +7,24 @@ From `D:\Projects\kips-ai`, run `npm run local`. A fresh checkout needs Node 24+
 3. Create an API key in the customer portal. Use the printed URL plus `/v1` as the base URL in your OpenAI-compatible client; the default model is `fixture-enabled`. A test completion uses 5 demo credits. Refresh the portal to see the debit and call history.
 4. Stop with Ctrl+C in the launch terminal. The native launcher is disposable: accounts, orders, keys and balances do not survive. For local persistent data, see [local Compose](local-compose.md).
 
-## Optional: your own OmniRoute endpoint (native launcher)
+## Connect your OmniRoute (Owner models page)
+
+This is the recommended way to test real models. Your OmniRoute decides which models a key may use, so each Kips tier gets its own OmniRoute key. Only the **Regular** tier is wired to customers so far; every customer uses it.
+
+1. Start `npm run local` **without** `KIPS_LOCAL_MODEL_MODE=omniroute`. The env mode below overrides the page.
+2. Sign in as `owner@local.invalid` and open **Owner models** (`/owner/models`).
+3. Enter the OmniRoute base URL (for example `https://omni.example.com/v1`; `/v1` is added if missing) and the Regular tier API key from OmniRoute → API Keys. Select **Connect and load models**. Kips calls OmniRoute `GET /v1/models` with that key and lists exactly the models it returns. A wrong key or URL is reported and nothing is saved.
+4. Each listed model shows **No price** until you set a multiplier on **Owner pricing**; the model picker there now lists the OmniRoute models. Customers cannot call an unpriced model.
+5. As the customer, create an API key and call one of the models through the printed URL plus `/v1`. `GET /v1/models` on Kips returns the same list.
+
+Notes:
+- The key is stored AES-256-GCM encrypted in the database and never sent back to the browser (only its last 4 characters). The encryption secret is `KIPS_UPSTREAM_SECRET` (32+ characters); the disposable launcher falls back to its random auth secret, so the saved key is unreadable after restart — the database is thrown away anyway.
+- **Reload models** re-reads `/v1/models` after you change the key's permissions in OmniRoute. If the reload fails, the previous list stays in use and the error is shown.
+- Plain `http://` is accepted for loopback (`localhost`, `127.0.0.1`). For another host, the page asks you to confirm, because the key and prompts travel unencrypted. When Kips later runs next to the OmniRoute Docker container, use a loopback or private Docker-network address.
+- Once the Regular tier is connected, the built-in `fixture-enabled` test model is no longer offered. **Disconnect** returns to it.
+- Input/output token limits are the reservation ceilings for every Regular model (defaults 16,000 / 4,000). The output limit is sent to OmniRoute as `max_tokens`.
+
+## Optional: a single fixed OmniRoute model from environment variables (native launcher)
 
 Only select `KIPS_LOCAL_MODEL_MODE=omniroute` if you intend to send prompts to your own provider and accept its usage charges. In the same terminal set `KIPS_OMNI_BASE_URL` (HTTPS or loopback HTTP), `KIPS_OMNI_MODEL` (the exact model ID), `KIPS_OMNI_INPUT_BOUND`, `KIPS_OMNI_OUTPUT_BOUND` and `KIPS_OMNI_API_KEY` (inject from your local secret store; do not commit it or send it in chat). Then run `npm run local`. Set `KIPS_LOCAL_MODEL_MODE=fixture` to switch back on the next launch. The customer API key is separate from the upstream key.
 

@@ -1,6 +1,10 @@
 export type MerchantQrisEntry = { version: string; merchantName: string; merchantCity: string; ownerAccountId: string; effectiveAt: string };
 export type Account = { id: string; email: string; isOwner: boolean; models: string[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
+export type Tier = 'regular' | 'premium' | 'unrestricted';
+export type UpstreamConnection = { tier: Tier; baseURL: string; apiKeyLast4: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number; models: string[]; modelsRefreshedAt: string | null; lastError: string | null; lastCheckedAt: string | null; updatedAt: string };
+export type UpstreamOverview = { available: boolean; envOverride: boolean; customerTier: Tier; tiers: { tier: Tier; connection: UpstreamConnection | null }[] };
+export type UpstreamInput = { baseURL: string; apiKey?: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number };
 export type TopupRate = { version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
 export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
 export type Key = { id: string; created_at: string; revoked_at: string | null };
@@ -65,6 +69,10 @@ const page = (path: string, cursor?: string) => `${path}?limit=20${cursor ? `&cu
 export const api = {
   account: () => request<Account>('/api/account'),
   prices: () => request<Price[]>('/api/owner/prices'),
+  upstreams: () => request<UpstreamOverview>('/api/owner/upstreams'),
+  saveUpstream: (tier: Tier, input: UpstreamInput) => request<UpstreamConnection>(`/api/owner/upstreams/${tier}`, 'PUT', input),
+  refreshUpstream: (tier: Tier) => request<UpstreamConnection>(`/api/owner/upstreams/${tier}/refresh`, 'POST', {}),
+  removeUpstream: (tier: Tier) => request<void>(`/api/owner/upstreams/${tier}`, 'DELETE'),
   setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
   merchantQris: () => request<{ current: (MerchantQrisEntry & { payload: string }) | null; history: MerchantQrisEntry[]; usingDemo: boolean }>('/api/owner/merchant-qris'),
   setMerchantQris: (payload: string) => request<{ version: string; merchantName: string; effectiveAt: string }>('/api/owner/merchant-qris', 'POST', { payload }),

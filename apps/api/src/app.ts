@@ -10,7 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { createBillingStore } from './billing/store.js';
 import { formatUnits, parseUnits, tokenCharge } from './billing/fixed.js';
 import { createAdmissionLimiter, type GatewayLimits } from './gateway/limits.js';
-import { createOmniRouteAdapter, type OmniRouteConfig, type OmniRouteMessage, type OmniRouteStreamEvent, type OmniRouteUsage } from './gateway/omniroute.js';
+import { createOmniRouteAdapter, type OmniRouteAdapter, type OmniRouteConfig, type OmniRouteMessage, type OmniRouteStreamEvent, type OmniRouteUsage } from './gateway/omniroute.js';
+import { CUSTOMER_TIER, TIERS, UpstreamError, createUpstreamStore, type Tier, type UpstreamStore } from './gateway/upstream.js';
 
 // Bounds are verified for the deterministic fixture only. The opt-in OmniRoute
 // adapter uses the operator-provided bounds instead.
@@ -37,7 +38,15 @@ type CreateAppOptions = {
   limits?: GatewayLimits;
   finalUsage?: () => typeof usage | null;
   omniRoute?: OmniRouteConfig;
+  // Server secret (>= 32 chars) that encrypts owner-entered OmniRoute keys.
+  // Without it the owner Models page is disabled and the fixture/env route is used.
+  upstreamSecret?: string;
+  upstreamFetch?: typeof fetch;
 };
+
+// Which upstream serves a customer request: a fixed env OmniRoute model, the
+// owner-configured tier, or the deterministic fixture.
+type ModelRoute = { kind: 'fixture' | 'env' | 'tier'; models: string[]; adapter?: OmniRouteAdapter; inputBound: bigint; outputBound: bigint };
 
 export function createApp(options: CreateAppOptions) {
   const { auth, database, baseURL, streamSource = fixtureStream } = options;
@@ -45,8 +54,16 @@ export function createApp(options: CreateAppOptions) {
   const omniAdapter = omniRoute ? createOmniRouteAdapter(omniRoute) : undefined;
   const inputBound = omniRoute ? BigInt(omniRoute.inputBound) : fixtureInputBound;
   const outputBound = omniRoute ? BigInt(omniRoute.outputBound) : fixtureOutputBound;
-  const activeModels = omniRoute ? [{ id: omniRoute.model, enabled: true }] : models;
-  const activeModelIds = new Set(activeModels.filter(model => model.enabled).map(model => model.id));
+  const fixtureModelIds = models.filter(model => model.enabled).map(model => model.id);
+  const upstreams: UpstreamStore | undefined = options.upstreamSecret ? createUpstreamStore(database, options.upstreamSecret, options.upstreamFetch) : undefined;
+  // An explicit env OmniRoute model wins. Otherwise, once the owner configures the
+  // customer tier, its OmniRoute models replace the fixture entirely.
+  async function modelRoute(): Promise<ModelRoute> {
+    if (omniRoute) return { kind: 'env', models: [omniRoute.model], adapter: omniAdapter, inputBound, outputBound };
+    const tier = upstreams ? await upstreams.resolve(CUSTOMER_TIER) : null;
+    if (tier) return { kind: 'tier', models: tier.models, adapter: tier.adapter, inputBound: BigInt(tier.inputBound), outputBound: BigInt(tier.outputBound) };
+    return { kind: 'fixture', models: fixtureModelIds, inputBound, outputBound };
+  }
   const keys = createKeyStore(database);
   let generation: string | undefined;
   const billing = createBillingStore(database, () => generation);
@@ -149,8 +166,53 @@ export function createApp(options: CreateAppOptions) {
       id: current.user.id,
       email: current.user.email,
       isOwner: Boolean(options.ownerAccountId) && current.user.id === options.ownerAccountId,
-      models: [...activeModelIds],
+      models: (await modelRoute()).models,
     };
+  });
+  const tierSchema = { type: 'string', enum: [...TIERS] } as const;
+  const upstreamError = (reply: import('fastify').FastifyReply, error: unknown) => {
+    if (error instanceof UpstreamError) return reply.code(error.code === 'not_configured' ? 404 : error.code === 'invalid_settings' ? 400 : 502).send({ error: error.message, code: error.code });
+    throw error;
+  };
+  app.get('/api/owner/upstreams', { preHandler: requireOwner }, async () => {
+    if (!upstreams) return { available: false, envOverride: Boolean(omniRoute), customerTier: CUSTOMER_TIER, tiers: [] };
+    const tiers = await Promise.all(TIERS.map(async tier => ({ tier, connection: await upstreams.status(tier) })));
+    return { available: true, envOverride: Boolean(omniRoute), customerTier: CUSTOMER_TIER, tiers };
+  });
+  app.put<{ Params: { tier: Tier }; Body: { baseURL: string; apiKey?: string; allowInsecureHttp?: boolean; inputBound: number; outputBound: number } }>('/api/owner/upstreams/:tier', {
+    preHandler: [requireOrigin, requireOwner],
+    schema: {
+      params: { type: 'object', required: ['tier'], properties: { tier: tierSchema } },
+      body: { type: 'object', additionalProperties: false, required: ['baseURL', 'inputBound', 'outputBound'], properties: {
+        baseURL: { type: 'string', minLength: 1, maxLength: 512 },
+        apiKey: { type: 'string', minLength: 8, maxLength: 512, pattern: '^[\\x21-\\x7e]+$' },
+        allowInsecureHttp: { type: 'boolean' },
+        inputBound: { type: 'integer', minimum: 1, maximum: 10000000 },
+        outputBound: { type: 'integer', minimum: 1, maximum: 10000000 },
+      } },
+    },
+  }, async (request, reply) => {
+    if (!upstreams) return reply.code(503).send({ error: 'Set KIPS_UPSTREAM_SECRET on the server to store OmniRoute keys.', code: 'not_available' });
+    try {
+      const { baseURL, apiKey, allowInsecureHttp = false, inputBound: inBound, outputBound: outBound } = request.body;
+      return await upstreams.save(request.params.tier, options.ownerAccountId!, { baseURL: baseURL.trim(), apiKey, allowInsecureHttp, inputBound: inBound, outputBound: outBound });
+    } catch (error) { return upstreamError(reply, error); }
+  });
+  app.post<{ Params: { tier: Tier } }>('/api/owner/upstreams/:tier/refresh', {
+    preHandler: [requireOrigin, requireOwner],
+    schema: { params: { type: 'object', required: ['tier'], properties: { tier: tierSchema } } },
+  }, async (request, reply) => {
+    if (!upstreams) return reply.code(503).send({ error: 'Upstream storage is not available.', code: 'not_available' });
+    try { return await upstreams.refresh(request.params.tier); }
+    catch (error) { return upstreamError(reply, error); }
+  });
+  app.delete<{ Params: { tier: Tier } }>('/api/owner/upstreams/:tier', {
+    preHandler: [requireOrigin, requireOwner],
+    schema: { params: { type: 'object', required: ['tier'], properties: { tier: tierSchema } } },
+  }, async (request, reply) => {
+    if (!upstreams) return reply.code(503).send({ error: 'Upstream storage is not available.', code: 'not_available' });
+    await upstreams.remove(request.params.tier);
+    return reply.code(204).send();
   });
   app.get('/api/balance', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async request => {
     const current = (await session(request))!;
@@ -211,11 +273,12 @@ export function createApp(options: CreateAppOptions) {
     preHandler: [requireOrigin, requireOwner],
     schema: { body: { type: 'object', additionalProperties: false, required: ['model', 'multiplier'], properties: { model: { type: 'string' }, multiplier: { type: 'string', maxLength: 32 } } } },
   }, async (request, reply) => {
-    if (!activeModelIds.has(request.body.model)) return reply.code(400).send({ error: 'Unsupported model' });
+    const route = await modelRoute();
+    if (!route.models.includes(request.body.model)) return reply.code(400).send({ error: 'Unsupported model' });
     let multiplier: bigint;
     try {
       multiplier = parseUnits(request.body.multiplier);
-      tokenCharge(inputBound, outputBound, multiplier);
+      tokenCharge(route.inputBound, route.outputBound, multiplier);
     } catch { return reply.code(400).send({ error: 'Invalid multiplier' }); }
     const price = await billing.setPrice(request.body.model, multiplier, options.ownerAccountId!);
     return reply.code(201).send({ version: price.version.toString(), effectiveAt: price.effectiveAt });
@@ -235,10 +298,10 @@ export function createApp(options: CreateAppOptions) {
     if (!user) return reply.code(401).send({ error: 'Unauthorized' });
     return (await keys.revoke(user.user.id, request.params.id)) ? reply.code(204).send() : reply.code(404).send({ error: 'Not found' });
   });
-  app.get('/v1/models', { preHandler: authorizeKey }, async () => ({
-    object: 'list',
-    data: activeModels.filter((model) => model.enabled).map(({ id }) => ({ id, object: 'model', created: 0, owned_by: omniRoute ? 'omniroute' : 'fixture' })),
-  }));
+  app.get('/v1/models', { preHandler: authorizeKey }, async () => {
+    const route = await modelRoute();
+    return { object: 'list', data: route.models.map(id => ({ id, object: 'model', created: 0, owned_by: route.kind === 'fixture' ? 'fixture' : 'kips' })) };
+  });
   app.post<{ Body: CompletionRequest }>('/v1/chat/completions', {
     preHandler: authorizeKey,
     schema: {
@@ -254,7 +317,10 @@ export function createApp(options: CreateAppOptions) {
     },
   }, async (request, reply) => {
     const { model, stream, stream_options } = request.body;
-    if (!activeModelIds.has(model)) {
+    const route = await modelRoute();
+    const omniAdapter = route.adapter;
+    const { inputBound, outputBound } = route;
+    if (!route.models.includes(model)) {
       return reply.code(404).send({ error: { message: 'Model not found', type: 'invalid_request_error', code: 'model_not_found' } });
     }
     if (stream_options && !stream) {
@@ -262,7 +328,7 @@ export function createApp(options: CreateAppOptions) {
     }
     // This bound and constant usage apply only to the deterministic local fixture.
     // Bound the request shape rather than claiming a production tokenizer bound.
-    if (!omniRoute && (request.body.messages.length > 16 || request.body.messages.some(message => Buffer.byteLength(message.content, 'utf8') > 4096))) {
+    if (!omniAdapter && (request.body.messages.length > 16 || request.body.messages.some(message => Buffer.byteLength(message.content, 'utf8') > 4096))) {
       return reply.code(400).send({ error: { message: 'Fixture input exceeds bound', type: 'invalid_request_error' } });
     }
     const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? '');
@@ -293,7 +359,7 @@ export function createApp(options: CreateAppOptions) {
       reply.raw.off('close', onClose);
       return reply;
     }
-    const base = { id: omniRoute ? `chatcmpl-omniroute-${reservationId}` : 'chatcmpl-fixture', created: 0, model };
+    const base = { id: omniAdapter ? `chatcmpl-kips-${reservationId}` : 'chatcmpl-fixture', created: 0, model };
     const validatedFixtureUsage = () => {
       const final = options.finalUsage ? options.finalUsage() : usage;
       if (!final || !Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(inputBound) || final.completion_tokens > Number(outputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid fixture usage');
@@ -309,7 +375,7 @@ export function createApp(options: CreateAppOptions) {
       let finishReason: 'stop' | 'length';
       try {
         if (omniAdapter) {
-          const result = await omniAdapter.complete({ messages: request.body.messages as OmniRouteMessage[] }, controller.signal);
+          const result = await omniAdapter.complete({ messages: request.body.messages as OmniRouteMessage[], model }, controller.signal);
           final = validatedOmniUsage(result.usage);
           content = result.content;
           finishReason = result.finishReason;
@@ -340,7 +406,7 @@ export function createApp(options: CreateAppOptions) {
       let finishReason: 'stop' | 'length' = 'stop';
       if (controller.signal.aborted || !fenceAlive) throw new Error('Gateway unavailable');
       iterator = (omniAdapter
-        ? omniAdapter.stream({ messages: request.body.messages as OmniRouteMessage[] }, controller.signal)
+        ? omniAdapter.stream({ messages: request.body.messages as OmniRouteMessage[], model }, controller.signal)
         : streamSource(Number(outputBound), controller.signal)) as AsyncGenerator<string | OmniRouteStreamEvent>;
       const aborted = new Promise<never>((_, reject) => {
         if (controller.signal.aborted) reject(new Error('Client disconnected'));

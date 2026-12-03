@@ -46,7 +46,11 @@ export class OmniRouteError extends Error {
 export type AdapterOptions = {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  // Plain HTTP to a non-loopback host sends the key unencrypted. Owner opt-in only.
+  allowInsecureHttp?: boolean;
 };
+
+export type OmniRouteRequest = { messages: OmniRouteMessage[]; model?: string };
 
 type RequestState = {
   signal: AbortSignal;
@@ -66,30 +70,35 @@ function validateBound(value: number, name: string) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid OmniRoute ${name}`);
 }
 
-function completionURL(baseURL: string): string {
+/** Returns the OpenAI-compatible API root, always ending in /v1. */
+export function normalizeBaseURL(baseURL: string, allowInsecureHttp = false): string {
   let url: URL;
   try { url = new URL(baseURL); }
   catch { throw new Error('Invalid OmniRoute base URL'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error('Invalid OmniRoute base URL');
   }
-  if (url.protocol === 'http:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)) throw new Error('Use HTTPS for a non-loopback OmniRoute endpoint');
-  const path = url.pathname.replace(/\/+$/, '');
-  if (path.endsWith('/chat/completions')) url.pathname = path;
-  else if (path.endsWith('/v1')) url.pathname = `${path}/chat/completions`;
-  else url.pathname = `${path}/v1/chat/completions`;
+  if (url.protocol === 'http:' && !allowInsecureHttp && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)) throw new Error('Use HTTPS for a non-loopback OmniRoute endpoint');
+  let path = url.pathname.replace(/\/+$/, '');
+  if (path.endsWith('/chat/completions')) path = path.slice(0, -'/chat/completions'.length);
+  if (!path.endsWith('/v1')) path = `${path}/v1`;
+  url.pathname = path;
   url.search = '';
-  return url.toString();
+  return url.toString().replace(/\/+$/, '');
 }
 
-function validateConfig(config: OmniRouteConfig) {
+function completionURL(baseURL: string, allowInsecureHttp = false): string {
+  return `${normalizeBaseURL(baseURL, allowInsecureHttp)}/chat/completions`;
+}
+
+function validateConfig(config: OmniRouteConfig, allowInsecureHttp = false) {
   if (!config || typeof config !== 'object') throw new Error('Invalid OmniRoute configuration');
   if (typeof config.baseURL !== 'string' || !config.baseURL) throw new Error('Invalid OmniRoute base URL');
   if (typeof config.apiKey !== 'string' || !config.apiKey) throw new Error('Invalid OmniRoute API key');
   if (typeof config.model !== 'string' || !config.model) throw new Error('Invalid OmniRoute model');
   validateBound(config.inputBound, 'input bound');
   validateBound(config.outputBound, 'output bound');
-  completionURL(config.baseURL);
+  completionURL(config.baseURL, allowInsecureHttp);
 }
 
 function validateUsage(value: unknown, config: OmniRouteConfig): OmniRouteUsage {
@@ -207,14 +216,15 @@ function makeRequestState(parent: AbortSignal, timeoutMs: number): RequestState 
 
 async function openRequest(
   config: OmniRouteConfig,
-  request: { messages: OmniRouteMessage[]; stream: boolean },
+  request: { messages: OmniRouteMessage[]; model?: string; stream: boolean },
   parent: AbortSignal,
   timeoutMs: number,
   fetchImpl: typeof fetch,
+  allowInsecureHttp: boolean,
 ): Promise<{ response: Response; state: RequestState }> {
   const state = makeRequestState(parent, timeoutMs);
   try {
-    const response = await fetchImpl(completionURL(config.baseURL), {
+    const response = await fetchImpl(completionURL(config.baseURL, allowInsecureHttp), {
       method: 'POST',
       redirect: 'error',
       headers: {
@@ -223,7 +233,7 @@ async function openRequest(
         authorization: `Bearer ${config.apiKey}`,
       },
       body: JSON.stringify({
-        model: config.model,
+        model: request.model ?? config.model,
         messages: request.messages,
         stream: request.stream,
         max_tokens: config.outputBound,
@@ -244,15 +254,16 @@ async function openRequest(
 }
 
 export function createOmniRouteAdapter(config: OmniRouteConfig, options: AdapterOptions = {}) {
-  validateConfig(config);
+  const allowInsecureHttp = options.allowInsecureHttp === true;
+  validateConfig(config, allowInsecureHttp);
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error('Invalid OmniRoute timeout');
   const fetchImpl = options.fetchImpl ?? fetch;
 
   return {
-    async complete(request: { messages: OmniRouteMessage[] } | OmniRouteMessage[], signal: AbortSignal): Promise<OmniRouteCompletion> {
+    async complete(request: OmniRouteRequest | OmniRouteMessage[], signal: AbortSignal): Promise<OmniRouteCompletion> {
       const normalized = Array.isArray(request) ? { messages: request } : request;
-      const { response, state } = await openRequest(config, { ...normalized, stream: false }, signal, timeoutMs, fetchImpl);
+      const { response, state } = await openRequest(config, { ...normalized, stream: false }, signal, timeoutMs, fetchImpl, allowInsecureHttp);
       try {
         let value: unknown;
         try { value = await response.json(); }
@@ -265,9 +276,9 @@ export function createOmniRouteAdapter(config: OmniRouteConfig, options: Adapter
       }
     },
 
-    async *stream(request: { messages: OmniRouteMessage[] } | OmniRouteMessage[], signal: AbortSignal): AsyncGenerator<OmniRouteStreamEvent> {
+    async *stream(request: OmniRouteRequest | OmniRouteMessage[], signal: AbortSignal): AsyncGenerator<OmniRouteStreamEvent> {
       const normalized = Array.isArray(request) ? { messages: request } : request;
-      const { response, state } = await openRequest(config, { ...normalized, stream: true }, signal, timeoutMs, fetchImpl);
+      const { response, state } = await openRequest(config, { ...normalized, stream: true }, signal, timeoutMs, fetchImpl, allowInsecureHttp);
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       let finish: OmniRouteFinishReason | undefined;
       let usage: OmniRouteUsage | undefined;
