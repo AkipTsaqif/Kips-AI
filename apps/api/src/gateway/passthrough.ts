@@ -1,0 +1,146 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { AppContext } from '../context.js';
+import { BillingError } from '../billing/store.js';
+import { attributionId, type UsageReport } from './contracts.js';
+import { EstimateError, estimateEmbeddingsHold, estimateMessagesHold, estimateResponsesHold } from './estimate.js';
+import { DEFAULT_UPSTREAM_SETTINGS } from './upstream.js';
+import { normalizeBaseURL } from './omniroute.js';
+
+export type Endpoint = 'embeddings' | 'messages' | 'responses';
+type Obj = Record<string, any>;
+const obj = (v: unknown): Obj => v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {};
+const valid = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+export function usageFor(endpoint: Endpoint, value: unknown): UsageReport | null {
+  const u = obj(value);
+  const input = endpoint === 'embeddings' ? u.prompt_tokens : u.input_tokens;
+  const output = endpoint === 'embeddings' ? 0 : u.output_tokens;
+  if (!valid(input) || !valid(output)) return null;
+  const cached = endpoint === 'messages' ? (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) : obj(u.input_tokens_details).cached_tokens;
+  const reasoning = obj(u.output_tokens_details).reasoning_tokens;
+  if ((cached !== undefined && !valid(cached)) || (reasoning !== undefined && !valid(reasoning))) return null;
+  return { promptTokens: endpoint === 'messages' ? input + cached : input, completionTokens: output, ...(cached !== undefined ? { cachedTokens: cached } : {}), ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}) };
+}
+const fail = (reply: FastifyReply, status: number, code: string, message: string, metadata?: Record<string, unknown>) => reply.code(status).send({ error: { message, type: status === 401 ? 'authentication_error' : status >= 500 ? 'server_error' : 'invalid_request_error', code, ...(metadata ? { metadata } : {}) } });
+export async function identity(ctx: AppContext, request: FastifyRequest, allowHeader = false) {
+  const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? (allowHeader && typeof request.headers['x-api-key'] === 'string' ? request.headers['x-api-key'] : undefined);
+  if (!token) return null;
+  const accountId = await ctx.keys.authenticate(token);
+  if (!accountId) return null;
+  const digest = createHash('sha256').update(token).digest('hex');
+  const result = await ctx.database.query('SELECT id FROM api_key WHERE digest = $1 AND user_id = $2 AND revoked_at IS NULL', [digest, accountId]);
+  return result.rows[0] ? { accountId, keyId: result.rows[0].id as string } : null;
+}
+async function owned(ctx: AppContext, id: string, user: string) {
+  return Boolean((await ctx.database.query('SELECT 1 FROM responses_owner WHERE response_id = $1 AND user_id = $2', [id, user])).rowCount);
+}
+async function remember(ctx: AppContext, id: unknown, user: string, key: string) {
+  if (typeof id === 'string' && id.length && id.length <= 500) await ctx.database.query('INSERT INTO responses_owner(response_id,user_id,api_key_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [id, user, key]);
+}
+export async function handle(ctx: AppContext, request: FastifyRequest, reply: FastifyReply, endpoint: Endpoint, mode: 'create' | 'count' | 'get' | 'delete' = 'create') {
+  const who = await identity(ctx, request, endpoint === 'messages');
+  if (!who) return fail(reply, 401, 'invalid_api_key', 'Invalid API key');
+  const body = obj(request.body);
+  const responseId = (request.params as { id?: string } | undefined)?.id;
+  if ((mode === 'get' || mode === 'delete') && (!responseId || !await owned(ctx, responseId, who.accountId))) return fail(reply, 404, 'response_not_found', 'Response not found');
+  if (endpoint === 'responses' && mode === 'create' && body.previous_response_id !== undefined && (typeof body.previous_response_id !== 'string' || !await owned(ctx, body.previous_response_id, who.accountId))) return fail(reply, 404, 'response_not_found', 'Response not found');
+  // Stored responses do not carry a model: route them using the original reservation model.
+  let model = body.model;
+  if (responseId) {
+    const found = await ctx.database.query("SELECT model FROM billing_reservation WHERE api_key_id = (SELECT api_key_id FROM responses_owner WHERE response_id=$1) AND endpoint='responses' ORDER BY created_at DESC LIMIT 1", [responseId]);
+    model = found.rows[0]?.model;
+  }
+  const route = typeof model === 'string' ? (await ctx.modelRoute()).get(model) : undefined;
+  if (!route) return fail(reply, 404, 'model_not_found', 'Model not found');
+  if (!ctx.fenceAlive()) return fail(reply, 503, 'gateway_unavailable', 'Gateway unavailable');
+  const admission = ctx.limiter.admit(who.accountId);
+  if (!admission.accepted) { reply.header('Retry-After', admission.retryAfter); return fail(reply, 429, admission.code, 'Gateway limit exceeded'); }
+  const controller = new AbortController(); ctx.activeControllers.add(controller);
+  const onClose = () => { if (!reply.raw.writableEnded) controller.abort(); };
+  reply.raw.once('close', onClose);
+  let reservation: string | undefined;
+  let terminal = false;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const streamed = body.stream === true;
+  try {
+    const config = ctx.omniRoute ? { ...ctx.omniRoute, ...DEFAULT_UPSTREAM_SETTINGS, allowInsecureHttp: false } : await ctx.upstreams?.resolveRaw(route.tier);
+    if (!config) return fail(reply, 503, 'model_unavailable', 'Model unavailable');
+    const settings = { ...DEFAULT_UPSTREAM_SETTINGS, ...config };
+    if (mode === 'create') {
+      const estimateConfig = { inputBound: Number(route.inputBound), outputBound: Number(route.outputBound), defaultOutputHold: settings.defaultOutputHold ?? 1024 };
+      const estimate = (endpoint === 'embeddings' ? estimateEmbeddingsHold : endpoint === 'messages' ? estimateMessagesHold : estimateResponsesHold)(body, estimateConfig);
+      if (endpoint === 'messages') body.max_tokens = Math.min(body.max_tokens ?? estimateConfig.defaultOutputHold, estimateConfig.outputBound);
+      if (endpoint === 'responses') body.max_output_tokens = Math.min(body.max_output_tokens ?? estimateConfig.outputBound, estimateConfig.outputBound);
+      reservation = randomUUID();
+      await ctx.billing.reserveCall({ id: reservation, accountId: who.accountId, apiKeyId: who.keyId, endpoint, source: 'api', model, tier: route.tier, inputBound: route.inputBound, outputBound: route.outputBound, holdInput: BigInt(estimate.promptTokens), holdOutput: BigInt(endpoint === 'responses' && estimate.requestedOutput === null ? estimateConfig.outputBound : estimate.outputTokens) });
+      reply.header('X-Generation-Id', `gen-${reservation}`);
+    }
+    if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
+    const hash = ctx.options.upstreamSecret ? attributionId(who.accountId, ctx.options.upstreamSecret) : undefined;
+    if (hash && mode !== 'get' && mode !== 'delete') {
+      if (endpoint === 'messages') body.metadata = { ...obj(body.metadata), user_id: hash };
+      else body.user = hash;
+    }
+    const headers: Record<string, string> = { authorization: `Bearer ${settings.apiKey}`, accept: streamed ? 'text/event-stream' : 'application/json' };
+    if (hash) headers['X-OmniRoute-Session-Id'] = `kips:${hash}`;
+    if (endpoint === 'messages') for (const name of ['anthropic-version', 'anthropic-beta']) { const value = request.headers[name]; if (typeof value === 'string') headers[name] = value; }
+    const path = mode === 'count' ? 'messages/count_tokens' : responseId ? `responses/${encodeURIComponent(responseId)}` : endpoint;
+    if (mode === 'create' || mode === 'count') headers['content-type'] = 'application/json';
+    timeout = setTimeout(() => { timedOut = true; controller.abort(); }, settings.timeoutTotalMs ?? 900000);
+    const response = await (ctx.options.upstreamFetch ?? fetch)(`${normalizeBaseURL(settings.baseURL, settings.allowInsecureHttp === true || settings.trustedPrivateHttp === true)}/${path}`, { method: mode === 'get' ? 'GET' : mode === 'delete' ? 'DELETE' : 'POST', headers, ...(mode === 'create' || mode === 'count' ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: 'error' });
+    if (!response.ok) {
+      const status = [400, 404, 413, 422, 429].includes(response.status) ? response.status : 502;
+      if (status === 429 && response.headers.get('retry-after')) reply.header('Retry-After', response.headers.get('retry-after')!);
+      await response.body?.cancel();
+      return fail(reply, status, 'upstream_error', 'Upstream request failed');
+    }
+    if (streamed && mode === 'create') {
+      reply.hijack(); reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'X-Generation-Id': `gen-${reservation}` });
+      const reader = response.body?.getReader(); if (!reader) throw new Error('missing stream');
+      const decoder = new TextDecoder(); let pending = ''; let inputUsage: Obj = {}; let final: UsageReport | null = null; let failed = false;
+      while (true) {
+        const chunk = await reader.read(); if (chunk.done) break;
+        if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
+        pending += decoder.decode(chunk.value, { stream: true });
+        let boundary: RegExpExecArray | null;
+        while ((boundary = /\r?\n\r?\n/.exec(pending))) {
+          const frame = pending.slice(0, boundary.index); pending = pending.slice(boundary.index + boundary[0].length);
+          const event = /^event:\s*(.*)$/m.exec(frame)?.[1]; const data = [...frame.matchAll(/^data:\s?(.*)$/gm)].map(m => m[1]).join('\n');
+          let parsed: Obj = {}; try { parsed = obj(JSON.parse(data)); } catch { /* comments and pings */ }
+          if (endpoint === 'messages') {
+            if (event === 'message_start') inputUsage = obj(obj(parsed.message).usage);
+            if (event === 'message_delta') final = usageFor('messages', { ...inputUsage, ...obj(parsed.usage) });
+            if (event === 'error') failed = true;
+          } else {
+            if (event === 'response.created') await remember(ctx, obj(parsed.response).id, who.accountId, who.keyId);
+            if (event === 'response.completed') final = usageFor('responses', obj(parsed.response).usage);
+            if (event === 'response.failed' || event === 'error') failed = true;
+          }
+          reply.raw.write(frame + boundary[0]);
+        }
+      }
+      if (final && (!failed || endpoint === 'messages') && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, { streamed: true }, controller.signal); terminal = true; }
+      if (!terminal && ctx.fenceAlive()) { await ctx.billing.releaseCall(reservation!, who.accountId, 'failed', { streamed: true, errorCode: failed ? 'upstream_error' : 'missing_usage' }); terminal = true; }
+      reply.raw.end(); return reply;
+    }
+    const result = obj(await response.json());
+    if (mode === 'create') {
+      const usage = usageFor(endpoint, result.usage);
+      if (!usage) return fail(reply, 502, 'missing_usage', 'Upstream did not report usage');
+      if (endpoint === 'responses') await remember(ctx, result.id, who.accountId, who.keyId);
+      if (endpoint === 'embeddings') result.model = model;
+      await ctx.billing.settleUsage(reservation!, who.accountId, usage, { streamed: false }, controller.signal); terminal = true;
+    }
+    return reply.send(result);
+  } catch (error) {
+    if (reply.raw.headersSent) { reply.raw.destroy(); return reply; }
+    if (error instanceof BillingError) return fail(reply, ['price_not_found', 'charge_overflow'].includes(error.code) ? 503 : 402, error.code === 'charge_overflow' ? 'model_unavailable' : error.code, error.message, error.metadata);
+    if (error instanceof EstimateError) return fail(reply, 400, error.code, error.message, error.metadata);
+    return fail(reply, timedOut ? 504 : 502, timedOut ? 'upstream_timeout' : 'upstream_error', timedOut ? 'Upstream timed out' : 'Upstream request failed');
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    if (reservation && !terminal && ctx.fenceAlive()) { try { await ctx.billing.releaseCall(reservation, who.accountId, controller.signal.aborted && !timedOut ? 'interrupted' : 'failed', { streamed, cancelled: controller.signal.aborted && !timedOut }); } catch { /* fence recovery handles outstanding holds */ } }
+    controller.abort(); ctx.activeControllers.delete(controller); admission.release(); reply.raw.off('close', onClose);
+  }
+}

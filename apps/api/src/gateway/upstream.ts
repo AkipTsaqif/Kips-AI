@@ -309,6 +309,12 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
       adapters.delete(tier);
     },
 
+    async resolveRaw(tier: Tier) {
+      const current = await row(tier);
+      if (!current) return null;
+      return { ...settingsFromRow(current), apiKey: openApiKey(secret, current.api_key_ciphertext) };
+    },
+
     /** The live connection used for customer traffic, or null when the tier is not set up. */
     async resolve(tier: Tier) {
       const current = await row(tier);
