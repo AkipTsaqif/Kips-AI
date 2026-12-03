@@ -201,6 +201,8 @@ curl "https://api.telegram.org/bot<TOKEN>/getUpdates"
 
 Do not put the bot token in shell history, screenshots, or Git.
 
+The owner alerts page lets the owner enable or disable negative-balance and large-overage alerts. An overage is the amount by which a call's actual charge exceeds the estimate held before the call. The threshold is measured in tokens charged, including the model multiplier, and defaults to 100,000. Set the threshold to 0 to turn off overage alerts.
+
 ## 13. Backups and restore drills
 
 The backup container runs a dump every 24 hours. Run a manual dump when needed:
