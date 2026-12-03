@@ -38,3 +38,15 @@ for (const endpoint of ['messages', 'responses'] as const) {
     }
   });
 }
+
+test('responses background mode and unknown fields are rejected before upstream', async () => {
+  for (const [url, payload] of [
+    ['/v1/responses', { model: 'security-model', input: 'hi', background: true }],
+    ['/v1/embeddings', { model: 'security-model', input: 'hi', provider: { order: ['x'] } }],
+    ['/v1/messages', { model: 'security-model', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }], plugins: [] }],
+  ] as const) {
+    const response = await app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${key}` }, payload });
+    assert.equal(response.statusCode, 400, url);
+    assert.equal(response.json().error.code, 'unsupported_parameter', url);
+  }
+});

@@ -94,7 +94,7 @@ Model support varies. A model may reject or ignore a parameter it does not suppo
 | `user`, `service_tier`, `metadata`, `top_k`, `min_p`, `repetition_penalty` | Supply user or service-tier request fields. |
 | `n` | Number of choices. Must be `1`. |
 
-For chat, unknown top-level parameters are rejected with HTTP 400 `unsupported_parameter`, including `provider`, `models`, `route`, `plugins`, and `transforms`. Nested message and content-part properties are passed through. Responses requests are passed through; background mode is not supported as a metered workflow and must not be used. The gateway does not explicitly reject it, so upstream behavior is not guaranteed.
+For chat, unknown top-level parameters are rejected with HTTP 400 `unsupported_parameter`, including `provider`, `models`, `route`, `plugins`, and `transforms`. Nested message and content-part properties are passed through. Embeddings, Messages and Responses accept only their documented top-level fields; any other field, including Responses `background`, is rejected with HTTP 400 `unsupported_parameter`.
 
 ## Streaming
 
