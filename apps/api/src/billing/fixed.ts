@@ -17,6 +17,14 @@ export function formatUnits(units: bigint): string {
   return `${units / SCALE}${fraction ? `.${fraction}` : ''}`;
 }
 
+export function formatSignedUnits(units: bigint): string {
+  if (units < -MAX_UNITS - 1n || units > MAX_UNITS) throw new Error('Fixed-point overflow');
+  if (units >= 0n) return formatUnits(units);
+  const magnitude = -units;
+  const fraction = (magnitude % SCALE).toString().padStart(6, '0').replace(/0+$/, '');
+  return `-${magnitude / SCALE}${fraction ? `.${fraction}` : ''}`;
+}
+
 export function tokenCharge(input: bigint, output: bigint, multiplier: bigint): bigint {
   if (input < 0n || output < 0n || multiplier < 0n || input > MAX_UNITS || output > MAX_UNITS || multiplier > MAX_UNITS) throw new Error('Invalid charge');
   const tokens = input + output;

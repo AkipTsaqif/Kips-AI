@@ -17,6 +17,7 @@ test('formatCredits rejects non-fixed-point strings without altering them', () =
     assert.equal(formatCredits(value), value);
   }
   assert.equal(formatCredits('-0.5'), '-0.5');
+  assert.equal(formatCredits('-1234'), '-1,234');
 });
 
 test('formats valid local dates', () => {
