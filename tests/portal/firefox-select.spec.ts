@@ -6,7 +6,7 @@ test('Firefox keyboard selection saves the changed model', async ({ page }) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') { sessions++; return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } }); }
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: ['model-a', 'model-b'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: [{ id: 'model-a', tier: 'regular' }, { id: 'model-b', tier: 'regular' }] } });
     if (path === '/api/owner/prices') {
       if (request.method() === 'POST') { posted = request.postDataJSON(); return route.fulfill({ json: { version: '1', effectiveAt: '2025-01-01T00:00:00Z' } }); }
       return route.fulfill({ json: [] });

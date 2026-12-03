@@ -16,7 +16,7 @@ async function mock(page: any, configured = false) {
   await page.route('**/api/**', (r: any) => {
     const url = new URL(r.request().url()); const p = url.pathname;
     if (p === '/api/auth/get-session') return r.fulfill({ json: session });
-    if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: ['fixture-enabled', 'model-b'] } });
+    if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: [{ id: 'fixture-enabled', tier: 'regular' }, { id: 'model-b', tier: 'premium' }] } });
     if (p === '/api/balance') return r.fulfill({ json: { availableCredits: '123456' } });
     if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000], tokensRate: { idrPerMillionTokens: 15000 } } });
     if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
@@ -29,6 +29,7 @@ async function mock(page: any, configured = false) {
     if (p.includes('calls')) return r.fulfill({ json: { items: calls, nextCursor: 'y' } });
     if (p === '/api/owner/merchant-qris') { const current = configured ? { version: '1', merchantName: 'Example Store', merchantCity: 'Bandung', ownerAccountId: 'owner-1', effectiveAt: iso(-10), payload: 'example' } : null; return r.fulfill({ json: { current, history: current ? [current] : [], usingDemo: !configured } }); }
     if (p === '/api/owner/topup-rate') { const rate = { version: '1', idrPerMillionTokens: 15000, ownerAccountId: 'owner-1', effectiveAt: iso(-10) }; return r.fulfill({ json: { current: rate, history: [rate], defaultIdrPerMillionTokens: null } }); }
+    if (p === '/api/owner/upstreams') { const connection = (tier: string) => ({ tier, baseURL: 'https://omni.example.test/v1', apiKeyLast4: '1234', allowInsecureHttp: false, inputBound: 16000, outputBound: 4000, models: [tier + '-model', 'shared-model'], modelsRefreshedAt: iso(-10), lastError: null, lastCheckedAt: iso(-10), updatedAt: iso(-10) }); return r.fulfill({ json: { available: true, envOverride: false, duplicates: ['shared-model'], tiers: [{ tier: 'regular', connection: connection('regular') }, { tier: 'premium', connection: connection('premium') }, { tier: 'unrestricted', connection: null }] } }); }
     if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', ownerAccountId: 'owner-1', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', ownerAccountId: 'owner-1', effectiveAt: iso(-9000) }] });
     return r.fulfill({ json: { items: [], nextCursor: null } });
   });
@@ -60,6 +61,8 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.unroute('**/api/**'); await mock(page, true); await page.reload();
     await page.getByText('Example Store').first().waitFor();
     await page.screenshot({ path: `${out}/${name}-owner-payments-configured.png`, fullPage: true });
+    await page.goto('/owner/models'); await page.getByText('Listed by more than one tier', { exact: false }).waitFor();
+    await page.screenshot({ path: `${out}/${name}-owner-models.png`, fullPage: true });
     await page.goto('/owner/pricing'); await page.waitForTimeout(600);
     await page.screenshot({ path: `${out}/${name}-owner-pricing.png`, fullPage: true });
     if (name === 'desktop') {

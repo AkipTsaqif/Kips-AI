@@ -4,8 +4,6 @@ import { createOmniRouteAdapter, normalizeBaseURL, type OmniRouteAdapter } from 
 
 export const TIERS = ['regular', 'premium', 'unrestricted'] as const;
 export type Tier = typeof TIERS[number];
-// Only this tier is wired to customers so far. Every customer uses it.
-export const CUSTOMER_TIER: Tier = 'regular';
 
 export type UpstreamSettings = { baseURL: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number };
 export type UpstreamStatus = UpstreamSettings & {

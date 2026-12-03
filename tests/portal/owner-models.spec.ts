@@ -16,7 +16,7 @@ test('owner connects the regular tier, sees loaded models and which need a price
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: session });
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: current?.models ?? ['fixture-enabled'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: (current?.models ?? ['fixture-enabled']).map(id => ({ id, tier: 'regular' })) } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [{ version: '2', model: 'gpt-mini', multiplier: '1.5', ownerAccountId: 'owner', effectiveAt: '2025-01-01T00:00:00Z' }] });
     if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, customerTier: 'regular', tiers: [{ tier: 'regular', connection: current }, { tier: 'premium', connection: null }, { tier: 'unrestricted', connection: null }] } });
     if (path === '/api/owner/upstreams/regular' && request.method() === 'PUT') {
@@ -34,28 +34,30 @@ test('owner connects the regular tier, sees loaded models and which need a price
   await expect(page.getByRole('heading', { name: 'Owner models' })).toBeVisible();
   const card = page.getByTestId('tier-regular');
   await expect(card.getByText('Not connected')).toBeVisible();
+  await expect(page.getByTestId('tier-premium')).toBeVisible();
+  await expect(page.getByTestId('tier-unrestricted')).toBeVisible();
 
   // Plain HTTP to a LAN host is blocked until the owner consents.
-  await page.getByLabel('OmniRoute base URL').fill('http://192.168.1.10:20128/v1');
-  await page.getByLabel('OmniRoute API key').fill('sk-wrong-key');
-  const connect = page.getByRole('button', { name: 'Connect and load models' });
+  await card.getByLabel('OmniRoute base URL').fill('http://192.168.1.10:20128/v1');
+  await card.getByLabel('OmniRoute API key').fill('sk-wrong-key');
+  const connect = card.getByRole('button', { name: 'Connect and load models' });
   await expect(page.getByText('travel unencrypted')).toBeVisible();
   await expect(connect).toBeDisabled();
 
   // HTTPS with a wrong key shows the upstream reason and keeps the form.
-  await page.getByLabel('OmniRoute base URL').fill('https://omni.example.test/v1');
+  await card.getByLabel('OmniRoute base URL').fill('https://omni.example.test/v1');
   await expect(page.getByText('travel unencrypted')).toHaveCount(0);
   await connect.click();
   await expect(card.getByRole('alert')).toContainText('rejected the API key');
-  await expect(page.getByLabel('OmniRoute API key')).toHaveValue('sk-wrong-key');
+  await expect(card.getByLabel('OmniRoute API key')).toHaveValue('sk-wrong-key');
 
   // Correct key: models load, the key field is cleared and never echoed.
-  await page.getByLabel('OmniRoute API key').fill(KEY);
+  await card.getByLabel('OmniRoute API key').fill(KEY);
   await connect.click();
   await expect(card.getByTestId('tier-message')).toHaveText('Saved. OmniRoute returned 2 models.');
   await expect(card.getByText('Connected')).toBeVisible();
-  await expect(page.getByLabel('OmniRoute API key')).toHaveValue('');
-  await expect(page.getByLabel('OmniRoute API key')).toHaveAttribute('placeholder', 'Saved key ends in 9876');
+  await expect(card.getByLabel('OmniRoute API key')).toHaveValue('');
+  await expect(card.getByLabel('OmniRoute API key')).toHaveAttribute('placeholder', 'Saved key ends in 9876');
   expect(puts.at(-1)).toEqual({ baseURL: 'https://omni.example.test/v1', apiKey: KEY, allowInsecureHttp: false, inputBound: 16000, outputBound: 4000 });
   expect(await page.content()).not.toContain(KEY);
   const list = page.getByRole('list', { name: 'Regular tier models' });
@@ -71,7 +73,7 @@ test('owner connects the regular tier, sees loaded models and which need a price
   expect(refreshes).toBe(1);
 
   // Saving again without a key sends no apiKey field.
-  await page.getByLabel('Output token limit').fill('2000');
+  await card.getByLabel('Output token limit').fill('2000');
   await page.getByRole('button', { name: 'Save and reload models' }).click();
   await expect(card.getByTestId('tier-message')).toContainText('Saved.');
   expect(puts.at(-1)).toEqual({ baseURL: 'https://omni.example.test/v1', allowInsecureHttp: false, inputBound: 16000, outputBound: 2000 });
@@ -91,10 +93,11 @@ test('loopback plain HTTP needs no consent, LAN HTTP sends consent', async ({ pa
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/models');
-  await page.getByLabel('OmniRoute base URL').fill('http://localhost:20128');
-  await page.getByLabel('OmniRoute API key').fill(KEY);
+  const card = page.getByTestId('tier-regular');
+  await card.getByLabel('OmniRoute base URL').fill('http://localhost:20128');
+  await card.getByLabel('OmniRoute API key').fill(KEY);
   await expect(page.getByText('travel unencrypted')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Connect and load models' }).click();
+  await card.getByRole('button', { name: 'Connect and load models' }).click();
   await expect.poll(() => puts.length).toBe(1);
   expect(puts[0].allowInsecureHttp).toBe(false);
   await expect(page.getByText('OmniRoute returned no models for this key')).toBeVisible();
@@ -113,10 +116,11 @@ test('consent checkbox enables LAN HTTP', async ({ page }) => {
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/models');
-  await page.getByLabel('OmniRoute base URL').fill('http://192.168.1.10:20128/v1');
-  await page.getByLabel('OmniRoute API key').fill(KEY);
+  const card = page.getByTestId('tier-regular');
+  await card.getByLabel('OmniRoute base URL').fill('http://192.168.1.10:20128/v1');
+  await card.getByLabel('OmniRoute API key').fill(KEY);
   await page.getByLabel('I understand. Allow plain HTTP for this connection.').check();
-  await page.getByRole('button', { name: 'Connect and load models' }).click();
+  await card.getByRole('button', { name: 'Connect and load models' }).click();
   await expect.poll(() => puts.length).toBe(1);
   expect(puts[0].allowInsecureHttp).toBe(true);
 });
@@ -147,4 +151,23 @@ test('customers do not see the owner models link', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('link', { name: 'Overview' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Owner models' })).toHaveCount(0);
+});
+
+test('shows all tier cards and warns about duplicate models', async ({ page }) => {
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: session });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: [] } });
+    if (path === '/api/owner/prices') return route.fulfill({ json: [{ version: '1', model: 'shared-priced', multiplier: '2', ownerAccountId: 'owner', effectiveAt: '2025-01-01T00:00:00Z' }] });
+    if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, duplicates: ['shared', 'shared-priced'], tiers: [{ tier: 'regular', connection: connection(['shared', 'shared-priced', 'regular-unpriced']) }, { tier: 'premium', connection: connection(['shared', 'shared-priced', 'premium-unpriced'], { tier: 'premium' }) }, { tier: 'unrestricted', connection: null }] } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/models');
+  for (const tier of ['regular', 'premium', 'unrestricted']) await expect(page.getByTestId(`tier-${tier}`)).toBeVisible();
+  await expect(page.getByText('Listed by more than one tier — not offered: shared, shared-priced')).toBeVisible();
+  for (const tier of ['regular', 'premium']) {
+    const card = page.getByTestId(`tier-${tier}`);
+    await expect(card.getByText('1 model has no price')).toBeVisible();
+    for (const model of ['shared', 'shared-priced']) await expect(card.getByTestId(`model-${model}`).getByText('Not offered')).toBeVisible();
+  }
 });

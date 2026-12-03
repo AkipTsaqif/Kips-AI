@@ -95,7 +95,7 @@ test('pending history reopens the selected order and owner navigation works', as
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'a', email: 'a@example.test' } } });
-    if (path === '/api/account') return route.fulfill({ json: { id: 'a', email: 'a@example.test', isOwner: true, models: ['fixture-enabled'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'a', email: 'a@example.test', isOwner: true, models: [{ id: 'fixture-enabled', tier: 'regular' }] } });
     if (path === '/api/keys' || path === '/api/owner/prices') return route.fulfill({ json: [] });
     if (path === '/api/owner/topup-rate') return route.fulfill({ json: { current: null, history: [], defaultIdrPerMillionTokens: null } });
     if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });

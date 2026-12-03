@@ -18,5 +18,5 @@ export function useAccount(boundary: Boundary) {
     });
     return () => latest.invalidate();
   }, []);
-  return { account, isOwner: account?.isOwner ?? false, models: account?.models ?? [], loading };
+  return { account, isOwner: account?.isOwner ?? false, models: account?.models?.map(model => model.id) ?? [], loading };
 }

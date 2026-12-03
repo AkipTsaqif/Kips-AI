@@ -5,7 +5,7 @@ test('desktop workspace navigation, theme and browser history retain one documen
   let documents = 0;
   page.on('request', r => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) documents++; });
   await page.route('**/api/auth/get-session', r => r.fulfill({json:{user:{id:'a',email:'demo@example.test'},session:{expiresAt:'2099-01-01T00:00:00Z'}}}));
-  await page.route('**/api/account', r => r.fulfill({json:{id:'a',email:'demo@example.test',isOwner:true,models:['fixture-enabled']}}));
+  await page.route('**/api/account', r => r.fulfill({json:{id:'a',email:'demo@example.test',isOwner:true,models: [{ id: 'fixture-enabled', tier: 'regular' }]}}));
   await page.route('**/api/owner/prices', r => r.fulfill({json:[{version:'1',model:'fixture-enabled',multiplier:'1',ownerAccountId:'a',effectiveAt:'2025-01-01T00:00:00Z'}]}));
   await page.goto('/');
   await expect(page.getByRole('heading',{name:'Your workspace'})).toBeVisible();

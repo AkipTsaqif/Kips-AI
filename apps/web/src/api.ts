@@ -1,9 +1,9 @@
 export type MerchantQrisEntry = { version: string; merchantName: string; merchantCity: string; ownerAccountId: string; effectiveAt: string };
-export type Account = { id: string; email: string; isOwner: boolean; models: string[] };
+export type Account = { id: string; email: string; isOwner: boolean; models: { id: string; tier: Tier }[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
 export type Tier = 'regular' | 'premium' | 'unrestricted';
 export type UpstreamConnection = { tier: Tier; baseURL: string; apiKeyLast4: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number; models: string[]; modelsRefreshedAt: string | null; lastError: string | null; lastCheckedAt: string | null; updatedAt: string };
-export type UpstreamOverview = { available: boolean; envOverride: boolean; customerTier: Tier; tiers: { tier: Tier; connection: UpstreamConnection | null }[] };
+export type UpstreamOverview = { available: boolean; envOverride: boolean; customerTier: Tier; duplicates: string[]; tiers: { tier: Tier; connection: UpstreamConnection | null }[] };
 export type UpstreamInput = { baseURL: string; apiKey?: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number };
 export type TopupRate = { version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
 export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;

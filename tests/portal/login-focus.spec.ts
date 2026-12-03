@@ -59,7 +59,7 @@ test('brief focus transitions do not revalidate; long away keeps the draft mount
       if (++checks > 1) await pending;
       return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
     }
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: ['model'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: [{ id: 'model', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
     return route.fulfill({ status: 404 });
   });

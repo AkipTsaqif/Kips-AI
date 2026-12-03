@@ -7,6 +7,7 @@ case "$suite" in
   billing) testpath=billing/store ;;
   tier-balances) testpath=billing/tier-balances ;;
   gateway) testpath=gateway/integration ;;
+  upstream-tiers) testpath=gateway/upstream-tiers ;;
   e2e) testpath=e2e/customer-flow ;;
   portal-flow) testpath=e2e/portal-flow ;;
   merchant-qris) testpath=payments/merchant-qris ;;

@@ -8,7 +8,7 @@ for (const scenario of ['models', 'empty', 'forbidden'] as const) {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
-      if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: scenario !== 'forbidden', models: scenario === 'empty' ? [] : ['model-a', 'model-b'] } });
+      if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: scenario !== 'forbidden', models: scenario === 'empty' ? [] : ['model-a', 'model-b'].map(id => ({ id, tier: 'regular' })) } });
       if (path === '/api/owner/prices') {
         if (scenario === 'forbidden') return route.fulfill({ status: 403 });
         if (request.method() === 'POST') { posted = request.postDataJSON(); return route.fulfill({ json: { version: '1', effectiveAt: '2025-01-01T00:00:00Z' } }); }
@@ -46,7 +46,7 @@ test('401 with a valid session revalidates without a remount loop', async ({ pag
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') { checks++; return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } }); }
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: ['model'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: [{ id: 'model', tier: 'regular' }] } });
     if (path === '/api/owner/prices') { prices++; return route.fulfill({ status: 401 }); }
     return route.fulfill({ status: 404 });
   });
@@ -81,7 +81,7 @@ test('owner sees and saves the top-up rate with a single flight', async ({ page 
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: ['model'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: [{ id: 'model', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
     if (path === '/api/owner/topup-rate') {
       if (route.request().method() === 'POST') {
@@ -110,7 +110,7 @@ test('rate save reports a forbidden response', async ({ page }) => {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: ['model'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: [{ id: 'model', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
     if (path === '/api/owner/topup-rate' && route.request().method() === 'GET') return route.fulfill({ json: { current: null, history: [], defaultIdrPerMillionTokens: 15000 } });
     return route.fulfill({ status: 403 });
@@ -133,7 +133,7 @@ test('open model list uses a dark surface and closes during session revalidation
       if (++checks > 1) await gate;
       return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
     }
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: ['model-a', 'model-b'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: [{ id: 'model-a', tier: 'regular' }, { id: 'model-b', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
     return route.fulfill({ status: 404 });
   });
@@ -154,7 +154,7 @@ test('account switch removes an open model list', async ({ page }) => {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: account, email: `${account}@example.test` }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
-    if (path === '/api/account') return route.fulfill({ json: { id: account, isOwner: true, models: ['model-a', 'model-b'] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: account, isOwner: true, models: [{ id: 'model-a', tier: 'regular' }, { id: 'model-b', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
     return route.fulfill({ status: 404 });
   });

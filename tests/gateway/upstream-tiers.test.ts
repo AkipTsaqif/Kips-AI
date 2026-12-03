@@ -91,7 +91,7 @@ test('owner connects the regular tier; customers get its models and calls use th
   root = await app.listen({ host: '127.0.0.1', port: 0 });
 
   // Before setup: fixture models, empty tier list.
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: string[] }).models, ['fixture-enabled']);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'fixture-enabled', tier: 'regular' }]);
   const empty = await (await get('/api/owner/upstreams', owner)).json() as { available: boolean; tiers: { tier: string; connection: unknown }[] };
   assert.equal(empty.available, true);
   assert.deepEqual(empty.tiers.map(t => [t.tier, t.connection]), [['regular', null], ['premium', null], ['unrestricted', null]]);
@@ -124,7 +124,7 @@ test('owner connects the regular tier; customers get its models and calls use th
   assert.ok(!listed.includes(REGULAR_KEY) && !listed.includes(stored), 'status never leaks key or ciphertext');
 
   // Customers now see exactly the tier models, on the portal and on /v1/models.
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: string[] }).models, ['combo/regular', 'gpt-mini']);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'combo/regular', tier: 'regular' }, { id: 'gpt-mini', tier: 'regular' }]);
   const { key } = await f.keys.create(customerId);
   const v1 = await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string; owned_by: string }[] };
   assert.deepEqual(v1.data.map(m => m.id), ['combo/regular', 'gpt-mini']);
@@ -151,10 +151,60 @@ test('owner connects the regular tier; customers get its models and calls use th
   assert.equal(seen[0].auth, `Bearer ${REGULAR_KEY}`);
   assert.equal(seen[0].body?.model, 'gpt-mini');
   assert.equal(seen[0].body?.max_tokens, 50);
+  const balancesAfterRegular = (await f.database.query('SELECT tier, credits FROM customer_tier_balance WHERE user_id = $1 ORDER BY tier', [customerId])).rows;
+  assert.equal(balancesAfterRegular.find(r => r.tier === 'regular').credits, '995000000');
+  assert.equal(balancesAfterRegular.find(r => r.tier === 'premium').credits, '0');
   const ledger = (await f.database.query("SELECT amount FROM billing_ledger WHERE kind = 'charge' ORDER BY created_at DESC LIMIT 1")).rows[0].amount;
   assert.equal(ledger, '-5000000', '5 tokens × 1.0');
   const reservation = (await f.database.query("SELECT input_bound, output_bound FROM billing_reservation ORDER BY created_at DESC LIMIT 1")).rows[0];
   assert.deepEqual([reservation.input_bound, reservation.output_bound], ['100', '50'], 'tier bounds used for the hold');
+
+  // A separate premium connection has its own key, bounds, and balance.
+  const premiumSeen: Seen[] = [];
+  const premiumKey = 'sk-premium-test-key';
+  const premium = createServer(async (req, res) => {
+    const path = new URL(req.url!, 'http://x').pathname;
+    const entry: Seen = { path, auth: req.headers.authorization };
+    if (req.method === 'POST') entry.body = JSON.parse(await readBody(req));
+    premiumSeen.push(entry);
+    if (req.headers.authorization !== `Bearer ${premiumKey}`) { res.writeHead(401).end(); return; }
+    if (path === '/v1/models') { res.writeHead(200).end(JSON.stringify({ data: [{ id: 'premium-model' }, { id: 'gpt-mini' }] })); return; }
+    res.writeHead(200).end(JSON.stringify({ id: 'up', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'premium' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }));
+  });
+  premium.listen({ host: '127.0.0.1', port: 0 });
+  await once(premium, 'listening');
+  try {
+    const address = premium.address();
+    if (!address || typeof address === 'string') throw new Error('No premium address');
+    assert.equal((await post('/api/owner/upstreams/premium', { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: premiumKey, inputBound: 70, outputBound: 30 }, owner, 'PUT')).status, 200);
+    assert.deepEqual((await (await get('/api/owner/upstreams', owner)).json() as { duplicates: string[] }).duplicates, ['gpt-mini']);
+    assert.equal((await chat('gpt-mini')).status, 404);
+    assert.ok(!(await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.some(m => m.id === 'gpt-mini'));
+    assert.ok(!(await (await get('/api/account', customer)).json() as { models: { id: string }[] }).models.some(m => m.id === 'gpt-mini'));
+    assert.ok((await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.some(m => m.id === 'premium-model'));
+    assert.ok((await (await get('/api/account', customer)).json() as { models: { id: string; tier: string }[] }).models.some(m => m.id === 'premium-model' && m.tier === 'premium'));
+    assert.equal((await post('/api/owner/prices', { model: 'premium-model', multiplier: '1' }, owner)).status, 201);
+    premiumSeen.length = 0;
+    assert.equal((await chat('premium-model')).status, 402);
+    assert.equal(premiumSeen.length, 0);
+    const before = (await f.database.query('SELECT tier, credits FROM customer_tier_balance WHERE user_id = $1 ORDER BY tier', [customerId])).rows;
+    await f.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE user_id = $1 AND tier = 'premium'", [customerId]);
+    assert.equal((await chat('premium-model')).status, 200);
+    assert.equal(premiumSeen[0].auth, `Bearer ${premiumKey}`);
+    assert.equal(premiumSeen[0].body?.max_tokens, 30);
+    const premiumReservation = (await f.database.query("SELECT tier, input_bound, output_bound FROM billing_reservation WHERE model = 'premium-model' ORDER BY created_at DESC LIMIT 1")).rows[0];
+    assert.deepEqual([premiumReservation.tier, premiumReservation.input_bound, premiumReservation.output_bound], ['premium', '70', '30']);
+    const after = (await f.database.query('SELECT tier, credits FROM customer_tier_balance WHERE user_id = $1 ORDER BY tier', [customerId])).rows;
+    assert.equal(after.find(r => r.tier === 'premium').credits, '995000000');
+    assert.equal(after.find(r => r.tier === 'regular').credits, before.find(r => r.tier === 'regular').credits);
+    assert.equal((await post('/api/owner/upstreams/premium', {}, owner, 'DELETE')).status, 204);
+    assert.equal((await chat('premium-model')).status, 404);
+    const afterDisconnectV1 = (await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.map(m => m.id);
+    assert.deepEqual(afterDisconnectV1, ['combo/regular', 'gpt-mini']);
+    const afterDisconnectAccount = (await (await get('/api/account', customer)).json() as { models: { id: string; tier: string }[] }).models;
+    assert.deepEqual(afterDisconnectAccount, [{ id: 'combo/regular', tier: 'regular' }, { id: 'gpt-mini', tier: 'regular' }]);
+    assert.equal((await chat('gpt-mini')).status, 200);
+  } finally { await new Promise<void>((resolve, reject) => premium.close(error => error ? reject(error) : resolve())); }
 
   // Refresh keeps the old list on failure and records the error; then recovers.
   modelsResponse = { status: 500, body: {} };
@@ -177,7 +227,7 @@ test('owner connects the regular tier; customers get its models and calls use th
 
   // Disconnect returns customers to the fixture.
   assert.equal((await post('/api/owner/upstreams/regular', {}, owner, 'DELETE')).status, 204);
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: string[] }).models, ['fixture-enabled']);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'fixture-enabled', tier: 'regular' }]);
 });
 
 test('plain HTTP to a non-loopback host needs explicit consent', async () => {

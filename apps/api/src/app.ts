@@ -11,7 +11,7 @@ import { createBillingStore } from './billing/store.js';
 import { formatUnits, parseUnits, tokenCharge } from './billing/fixed.js';
 import { createAdmissionLimiter, type GatewayLimits } from './gateway/limits.js';
 import { createOmniRouteAdapter, type OmniRouteAdapter, type OmniRouteConfig, type OmniRouteMessage, type OmniRouteStreamEvent, type OmniRouteUsage } from './gateway/omniroute.js';
-import { CUSTOMER_TIER, TIERS, UpstreamError, createUpstreamStore, type Tier, type UpstreamStore } from './gateway/upstream.js';
+import { TIERS, UpstreamError, createUpstreamStore, type Tier, type UpstreamStore } from './gateway/upstream.js';
 
 // Bounds are verified for the deterministic fixture only. The opt-in OmniRoute
 // adapter uses the operator-provided bounds instead.
@@ -46,7 +46,7 @@ type CreateAppOptions = {
 
 // Which upstream serves a customer request: a fixed env OmniRoute model, the
 // owner-configured tier, or the deterministic fixture.
-type ModelRoute = { kind: 'fixture' | 'env' | 'tier'; models: string[]; adapter?: OmniRouteAdapter; inputBound: bigint; outputBound: bigint };
+type ModelRoute = { tier: Tier; adapter?: OmniRouteAdapter; inputBound: bigint; outputBound: bigint };
 
 export function createApp(options: CreateAppOptions) {
   const { auth, database, baseURL, streamSource = fixtureStream } = options;
@@ -56,13 +56,23 @@ export function createApp(options: CreateAppOptions) {
   const outputBound = omniRoute ? BigInt(omniRoute.outputBound) : fixtureOutputBound;
   const fixtureModelIds = models.filter(model => model.enabled).map(model => model.id);
   const upstreams: UpstreamStore | undefined = options.upstreamSecret ? createUpstreamStore(database, options.upstreamSecret, options.upstreamFetch) : undefined;
-  // An explicit env OmniRoute model wins. Otherwise, once the owner configures the
-  // customer tier, its OmniRoute models replace the fixture entirely.
-  async function modelRoute(): Promise<ModelRoute> {
-    if (omniRoute) return { kind: 'env', models: [omniRoute.model], adapter: omniAdapter, inputBound, outputBound };
-    const tier = upstreams ? await upstreams.resolve(CUSTOMER_TIER) : null;
-    if (tier) return { kind: 'tier', models: tier.models, adapter: tier.adapter, inputBound: BigInt(tier.inputBound), outputBound: BigInt(tier.outputBound) };
-    return { kind: 'fixture', models: fixtureModelIds, inputBound, outputBound };
+  async function modelRoute(): Promise<Map<string, ModelRoute>> {
+    const routes = new Map<string, ModelRoute>();
+    if (omniRoute) {
+      routes.set(omniRoute.model, { tier: 'regular', adapter: omniAdapter, inputBound, outputBound });
+      return routes;
+    }
+    const connected = await Promise.all(TIERS.map(async tier => ({ tier, connection: upstreams ? await upstreams.resolve(tier) : null })));
+    const duplicates = new Set<string>();
+    for (const { tier, connection } of connected) {
+      if (!connection) continue;
+      for (const model of connection.models) {
+        if (routes.has(model) || duplicates.has(model)) { routes.delete(model); duplicates.add(model); continue; }
+        routes.set(model, { tier, adapter: connection.adapter, inputBound: BigInt(connection.inputBound), outputBound: BigInt(connection.outputBound) });
+      }
+    }
+    if (!connected.some(item => item.connection)) for (const model of fixtureModelIds) routes.set(model, { tier: 'regular', inputBound, outputBound });
+    return routes;
   }
   const keys = createKeyStore(database);
   let generation: string | undefined;
@@ -166,7 +176,7 @@ export function createApp(options: CreateAppOptions) {
       id: current.user.id,
       email: current.user.email,
       isOwner: Boolean(options.ownerAccountId) && current.user.id === options.ownerAccountId,
-      models: (await modelRoute()).models,
+      models: [...(await modelRoute())].map(([id, route]) => ({ id, tier: route.tier })),
     };
   });
   const tierSchema = { type: 'string', enum: [...TIERS] } as const;
@@ -175,9 +185,12 @@ export function createApp(options: CreateAppOptions) {
     throw error;
   };
   app.get('/api/owner/upstreams', { preHandler: requireOwner }, async () => {
-    if (!upstreams) return { available: false, envOverride: Boolean(omniRoute), customerTier: CUSTOMER_TIER, tiers: [] };
+    if (!upstreams) return { available: false, envOverride: Boolean(omniRoute), customerTier: 'regular', tiers: [], duplicates: [] };
     const tiers = await Promise.all(TIERS.map(async tier => ({ tier, connection: await upstreams.status(tier) })));
-    return { available: true, envOverride: Boolean(omniRoute), customerTier: CUSTOMER_TIER, tiers };
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const { connection } of tiers) for (const model of connection?.models ?? []) { if (seen.has(model)) duplicates.add(model); else seen.add(model); }
+    return { available: true, envOverride: Boolean(omniRoute), customerTier: 'regular', tiers, duplicates: [...duplicates].sort() };
   });
   app.put<{ Params: { tier: Tier }; Body: { baseURL: string; apiKey?: string; allowInsecureHttp?: boolean; inputBound: number; outputBound: number } }>('/api/owner/upstreams/:tier', {
     preHandler: [requireOrigin, requireOwner],
@@ -273,8 +286,8 @@ export function createApp(options: CreateAppOptions) {
     preHandler: [requireOrigin, requireOwner],
     schema: { body: { type: 'object', additionalProperties: false, required: ['model', 'multiplier'], properties: { model: { type: 'string' }, multiplier: { type: 'string', maxLength: 32 } } } },
   }, async (request, reply) => {
-    const route = await modelRoute();
-    if (!route.models.includes(request.body.model)) return reply.code(400).send({ error: 'Unsupported model' });
+    const route = (await modelRoute()).get(request.body.model);
+    if (!route) return reply.code(400).send({ error: 'Unsupported model' });
     let multiplier: bigint;
     try {
       multiplier = parseUnits(request.body.multiplier);
@@ -300,7 +313,7 @@ export function createApp(options: CreateAppOptions) {
   });
   app.get('/v1/models', { preHandler: authorizeKey }, async () => {
     const route = await modelRoute();
-    return { object: 'list', data: route.models.map(id => ({ id, object: 'model', created: 0, owned_by: route.kind === 'fixture' ? 'fixture' : 'kips' })) };
+    return { object: 'list', data: [...route.keys()].map(id => ({ id, object: 'model', created: 0, owned_by: 'kips' })) };
   });
   app.post<{ Body: CompletionRequest }>('/v1/chat/completions', {
     preHandler: authorizeKey,
@@ -317,12 +330,12 @@ export function createApp(options: CreateAppOptions) {
     },
   }, async (request, reply) => {
     const { model, stream, stream_options } = request.body;
-    const route = await modelRoute();
-    const omniAdapter = route.adapter;
-    const { inputBound, outputBound } = route;
-    if (!route.models.includes(model)) {
+    const route = (await modelRoute()).get(model);
+    if (!route) {
       return reply.code(404).send({ error: { message: 'Model not found', type: 'invalid_request_error', code: 'model_not_found' } });
     }
+    const omniAdapter = route.adapter;
+    const { inputBound, outputBound } = route;
     if (stream_options && !stream) {
       return reply.code(400).send({ error: { message: 'stream_options requires streaming', type: 'invalid_request_error' } });
     }
@@ -344,7 +357,7 @@ export function createApp(options: CreateAppOptions) {
     const onClose = () => { disconnected = true; controller.abort(); };
     reply.raw.once('close', onClose);
     try {
-      await billing.reserve({ id: reservationId, accountId, model, inputBound, outputBound });
+      await billing.reserve({ id: reservationId, accountId, model, inputBound, outputBound, tier: route.tier });
     } catch (error) {
       reply.raw.off('close', onClose);
       admission.release(); activeControllers.delete(controller);

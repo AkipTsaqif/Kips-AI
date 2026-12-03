@@ -22,7 +22,7 @@
     "local:smoke": "npm run build && tsx scripts/local/native.ts --smoke",
     "local:pricing": "sh tests/scripts/local-pricing.sh",
     "test:browser:pricing": "sh tests/scripts/browser-pricing.sh",
-    "test:gateway": "npx tsx --test tests/gateway/limits.test.ts tests/gateway/omniroute.test.ts && sh tests/scripts/disposable-db.sh gateway",
+    "test:gateway": "npx tsx --test tests/gateway/limits.test.ts tests/gateway/omniroute.test.ts && sh tests/scripts/disposable-db.sh gateway && sh tests/scripts/disposable-db.sh upstream-tiers",
     "test:portal:client": "tsx --test tests/portal/api.test.ts tests/portal/format.test.ts tests/portal/hooks.test.ts",
     "test:portal:browser": "npm run build && playwright test --config tests/portal/playwright.config.ts",
     "test:dev:smoke": "sh tests/scripts/dev-smoke.sh",
