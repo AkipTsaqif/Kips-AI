@@ -28,6 +28,7 @@ before(async () => {
   await db.query(await readFile('db/migrations/015_key_usage_index.sql', 'utf8'));
     await db.query(await readFile('db/migrations/016_responses_routing.sql', 'utf8'));
     await db.query(await readFile('db/migrations/017_alert_settings.sql', 'utf8'));
+    await db.query(await readFile('db/migrations/018_model_overhead.sql', 'utf8'));
   await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true)`);
 });
 

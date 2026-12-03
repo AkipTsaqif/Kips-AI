@@ -98,7 +98,7 @@ before(async () => {
     '012_playground.sql',
     '013_production_gateway.sql',
     '014_model_test_kind.sql',
-    '015_key_usage_index.sql', '016_responses_routing.sql', '017_alert_settings.sql',
+    '015_key_usage_index.sql', '016_responses_routing.sql', '017_alert_settings.sql', '018_model_overhead.sql',
   ]) {
     await database.query(await readFile(`db/migrations/${file}`, 'utf8'));
   }
