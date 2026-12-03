@@ -135,7 +135,7 @@ sudo certbot renew --dry-run
 
 ## 8. Connect OmniRoute models
 
-Open **Owner models** in the portal. Add the private OmniRoute URL. For a Compose service named `omniroute`, use:
+Open **Owner models** in the portal. Test a model to measure hidden input overhead, or edit its values manually to override the measurement. Add the private OmniRoute URL. For a Compose service named `omniroute`, use:
 
 ```text
 http://<omniroute-service>:20128/v1

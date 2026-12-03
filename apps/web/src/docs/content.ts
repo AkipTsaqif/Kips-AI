@@ -2,6 +2,11 @@ export type DocSection = { id: string; title: string; body: string; code?: { lab
 
 export const docSections: DocSection[] = [
   {
+    id: 'hidden-input-tokens',
+    title: 'Hidden input tokens',
+    body: 'Providers may add built-in instructions to every call. These are reported as input tokens and billed like your own tokens, multiplied by the model multiplier. See the per-model amount in GET `/v1/models` (`kips.input_overhead_tokens` and `kips.stream_input_overhead_tokens`) and in the Playground. The hold before each call includes these tokens.',
+  },
+  {
     "id": "quick-start",
     "title": "Quick start",
     "body": "1. Open the portal and go to **API keys**.\n2. Create a key and save it. The portal shows it only once.\n3. Top up the tier for your model.\n4. Set `KIPS_API_KEY` in your environment.\n5. Send a request to the base URL `{{BASE_URL}}/v1`.\n\n{{CODE_1}}\n\nInstall the OpenAI Python SDK with `pip install openai`.\n\n{{CODE_2}}\n\nInstall the OpenAI Node SDK with `npm install openai`.\n\n{{CODE_3}}",

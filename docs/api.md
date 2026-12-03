@@ -2,6 +2,10 @@
 
 Use your Kips API key to call available models. Replace `YOUR_MODEL` with a model ID from `GET /v1/models`. Keep your key secret. Do not put it in client-side code.
 
+## Hidden input tokens
+
+Providers may add built-in instructions to every call. These are reported as input tokens and billed like your own tokens, multiplied by the model multiplier. See the per-model amount in GET `/v1/models` (`kips.input_overhead_tokens` and `kips.stream_input_overhead_tokens`) and in the Playground. The hold before each call includes these tokens.
+
 ## Quick start
 
 1. Open the portal and go to **API keys**.
