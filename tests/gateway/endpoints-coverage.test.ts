@@ -89,6 +89,18 @@ test('another user cannot access or continue a response', async () => {
   for (const method of ['GET', 'DELETE'] as const) assert.equal((await app.inject({ method, url: '/v1/responses/resp_1', headers })).statusCode, 404);
   assert.equal((await app.inject({ method: 'POST', url: '/v1/responses', headers, payload: { ...payload('responses-basic'), previous_response_id: 'resp_1' } })).statusCode, 404); assert.equal(calls, n);
 });
+test('model allowlist blocks all metered endpoint families before upstream', async () => {
+  await f.database.query('UPDATE api_key SET allowed_models=$1 WHERE user_id=$2', [JSON.stringify(['another-model']), id]);
+  try {
+    const n = calls;
+    for (const [url, fixture] of [['/v1/embeddings', 'embeddings-basic'], ['/v1/messages', 'messages-basic'], ['/v1/messages/count_tokens', 'messages-count-tokens'], ['/v1/responses', 'responses-basic']]) {
+      const r = await app.inject({ method: 'POST', url, headers: auth(), payload: payload(fixture) });
+      assert.equal(r.statusCode, 403);
+      assert.equal(r.json().error.code, 'model_not_allowed');
+    }
+    assert.equal(calls, n);
+  } finally { await f.database.query('UPDATE api_key SET allowed_models=NULL WHERE user_id=$1', [id]); }
+});
 test('zero balance rejects before upstream', async () => {
   await f.database.query("UPDATE customer_tier_balance SET credits=0 WHERE user_id=$1 AND tier='regular'", [other]); await f.database.query('UPDATE customer_balance SET credits=0 WHERE user_id=$1', [other]);
   const n = calls; const r = await app.inject({ method: 'POST', url: '/v1/embeddings', headers: { authorization: `Bearer ${otherKey}` }, payload: payload('embeddings-basic') }); assert.equal(r.statusCode, 402); assert.equal(calls, n);

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../context.js';
 import { BillingError } from '../billing/store.js';
@@ -25,11 +25,8 @@ const fail = (reply: FastifyReply, status: number, code: string, message: string
 export async function identity(ctx: AppContext, request: FastifyRequest, allowHeader = false) {
   const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? (allowHeader && typeof request.headers['x-api-key'] === 'string' ? request.headers['x-api-key'] : undefined);
   if (!token) return null;
-  const accountId = await ctx.keys.authenticate(token);
-  if (!accountId) return null;
-  const digest = createHash('sha256').update(token).digest('hex');
-  const result = await ctx.database.query('SELECT id FROM api_key WHERE digest = $1 AND user_id = $2 AND revoked_at IS NULL', [digest, accountId]);
-  return result.rows[0] ? { accountId, keyId: result.rows[0].id as string } : null;
+  const key = await ctx.keys.authenticateKey(token);
+  return key ? { accountId: key.userId, keyId: key.keyId, allowedModels: key.allowedModels } : null;
 }
 async function owned(ctx: AppContext, id: string, user: string) {
   return Boolean((await ctx.database.query('SELECT 1 FROM responses_owner WHERE response_id = $1 AND user_id = $2', [id, user])).rowCount);
@@ -50,6 +47,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     const found = await ctx.database.query("SELECT model FROM billing_reservation WHERE api_key_id = (SELECT api_key_id FROM responses_owner WHERE response_id=$1) AND endpoint='responses' ORDER BY created_at DESC LIMIT 1", [responseId]);
     model = found.rows[0]?.model;
   }
+  if (typeof model === 'string' && who.allowedModels !== null && !who.allowedModels.includes(model)) return reply.code(403).send({ error: { type: 'permission_error', code: 'model_not_allowed' } });
   const route = typeof model === 'string' ? (await ctx.modelRoute()).get(model) : undefined;
   if (!route) return fail(reply, 404, 'model_not_found', 'Model not found');
   if (!ctx.fenceAlive()) return fail(reply, 503, 'gateway_unavailable', 'Gateway unavailable');
@@ -73,7 +71,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       if (endpoint === 'messages') body.max_tokens = Math.min(body.max_tokens ?? estimateConfig.defaultOutputHold, estimateConfig.outputBound);
       if (endpoint === 'responses') body.max_output_tokens = Math.min(body.max_output_tokens ?? estimateConfig.outputBound, estimateConfig.outputBound);
       reservation = randomUUID();
-      await ctx.billing.reserveCall({ id: reservation, accountId: who.accountId, apiKeyId: who.keyId, endpoint, source: 'api', model, tier: route.tier, inputBound: route.inputBound, outputBound: route.outputBound, holdInput: BigInt(estimate.promptTokens), holdOutput: BigInt(endpoint === 'responses' && estimate.requestedOutput === null ? estimateConfig.outputBound : estimate.outputTokens) });
+      await ctx.billing.reserveCall({ id: reservation, accountId: who.accountId, apiKeyId: who.keyId, endpoint, source: 'api', model, tier: route.tier, inputBound: route.inputBound, outputBound: route.outputBound, holdInput: BigInt(estimate.promptTokens), holdOutput: BigInt(estimate.outputTokens) });
       reply.header('X-Generation-Id', `gen-${reservation}`);
     }
     if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
