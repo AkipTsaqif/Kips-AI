@@ -12,6 +12,11 @@ export type Endpoint = 'embeddings' | 'messages' | 'responses';
 type Obj = Record<string, any>;
 const obj = (v: unknown): Obj => v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {};
 const valid = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const allowedFields: Record<Endpoint, Set<string>> = {
+  embeddings: new Set(['model', 'input', 'encoding_format', 'dimensions', 'user']),
+  messages: new Set(['model', 'messages', 'system', 'max_tokens', 'metadata', 'stop_sequences', 'stream', 'temperature', 'top_p', 'top_k', 'tools', 'tool_choice', 'thinking', 'service_tier']),
+  responses: new Set(['model', 'input', 'instructions', 'max_output_tokens', 'metadata', 'parallel_tool_calls', 'previous_response_id', 'reasoning', 'store', 'stream', 'temperature', 'text', 'tool_choice', 'tools', 'top_p', 'truncation', 'user', 'include']),
+};
 export function usageFor(endpoint: Endpoint, value: unknown): UsageReport | null {
   const u = obj(value);
   const input = endpoint === 'embeddings' ? u.prompt_tokens : u.input_tokens;
@@ -39,6 +44,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   const who = await identity(ctx, request, endpoint === 'messages');
   if (!who) return fail(reply, 401, 'invalid_api_key', 'Invalid API key');
   const body = obj(request.body);
+  if ((mode === 'create' || mode === 'count') && Object.keys(body).some(key => !allowedFields[endpoint].has(key))) return fail(reply, 400, 'unsupported_parameter', 'Unsupported parameter');
   const responseId = (request.params as { id?: string } | undefined)?.id;
   if ((mode === 'get' || mode === 'delete') && (!responseId || !await owned(ctx, responseId, who.accountId))) return fail(reply, 404, 'response_not_found', 'Response not found');
   if (endpoint === 'responses' && mode === 'create' && body.previous_response_id !== undefined && (typeof body.previous_response_id !== 'string' || !await owned(ctx, body.previous_response_id, who.accountId))) return fail(reply, 404, 'response_not_found', 'Response not found');
