@@ -89,27 +89,57 @@ test('overflow protects held funds; rollback allows exactly-once retry', async (
     const order = (await post('/api/payments/orders', { quoteId: quote.quoteId })).json();
     const body = { provider: 'fixture', orderId: order.id, amountIdr: '1', currency: 'IDR' };
     assert.equal((await app.inject({ method: 'POST', url: '/api/payments/confirmations', headers: { 'x-throw': 'yes' }, payload: body })).statusCode, 401);
-    await db.query("UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='a'");
+    await db.query("UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='a'; UPDATE customer_tier_balance SET credits=9223372036854775807 WHERE user_id='a' AND tier='regular'");
+    const assertSynced = async () => assert.equal((await db.query("SELECT b.credits = t.credits AS equal FROM customer_balance b JOIN customer_tier_balance t ON t.user_id=b.user_id AND t.tier='regular' WHERE b.user_id='a'")).rows[0].equal, true);
     const store = createBillingStore(db);
     await store.setPrice('overflow-test', 1000000n, 'a');
     await store.reserve({ id: 'held-test', accountId: 'a', model: 'overflow-test', inputBound: 2n, outputBound: 0n });
+    await assertSynced();
     assert.equal((await post('/api/payments/confirmations', body)).statusCode, 409);
     assert.equal((await db.query('SELECT reason FROM payment_reconciliation WHERE order_id=$1', [order.id])).rows[0].reason, 'balance_overflow');
     assert.equal((await db.query('SELECT status FROM payment_order WHERE id=$1', [order.id])).rows[0].status, 'pending');
     await store.release('held-test', 'a');
+    await assertSynced();
     assert.equal((await db.query("SELECT credits FROM customer_balance WHERE user_id='a'")).rows[0].credits, '9223372036854775807');
-    await db.query("UPDATE customer_balance SET credits=0 WHERE user_id='a'");
+    await db.query("UPDATE customer_balance SET credits=0 WHERE user_id='a'; UPDATE customer_tier_balance SET credits=0 WHERE user_id='a' AND tier='regular'");
     await db.query("CREATE FUNCTION fail_fixture_funding() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture failure'; END $$; CREATE TRIGGER fail_fixture BEFORE UPDATE ON payment_order FOR EACH ROW EXECUTE FUNCTION fail_fixture_funding()");
     const ledgerBefore = (await db.query("SELECT count(*) FROM billing_ledger WHERE kind='funding'")).rows[0].count;
     assert.equal((await post('/api/payments/confirmations', body)).statusCode, 500);
     assert.equal((await db.query("SELECT count(*) FROM billing_ledger WHERE kind='funding'")).rows[0].count, ledgerBefore);
     assert.equal((await db.query('SELECT status FROM payment_order WHERE id=$1', [order.id])).rows[0].status, 'pending');
     assert.equal((await db.query("SELECT credits FROM customer_balance WHERE user_id='a'")).rows[0].credits, '0');
+    await assertSynced();
     await db.query('DROP TRIGGER fail_fixture ON payment_order; DROP FUNCTION fail_fixture_funding()');
     assert.equal((await post('/api/payments/confirmations', body)).statusCode, 200);
     assert.equal((await post('/api/payments/confirmations', body)).statusCode, 200);
     assert.equal((await db.query("SELECT credits FROM customer_balance WHERE user_id='a'")).rows[0].credits, '1000000');
+    await assertSynced();
     assert.equal((await db.query('SELECT count(*) FROM billing_ledger WHERE id=(SELECT ledger_id FROM payment_order WHERE id=$1)', [order.id])).rows[0].count, '1');
+  } finally { await app.close(); }
+});
+
+test('regular payment headroom excludes premium holds but includes regular holds', async () => {
+  const db = setup, app = Fastify();
+  const { createBillingStore } = await import('../../apps/api/src/billing/store.js');
+  const gateway: PaymentGateway = { provider: 'fixture', instructions: async () => 'qr', verify: async request => request.body as Awaited<ReturnType<PaymentGateway['verify']>> };
+  try {
+    await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('headroom','Headroom','headroom@test.invalid',true);
+      UPDATE customer_balance SET credits=9223372036853775807 WHERE user_id='headroom';
+      UPDATE customer_tier_balance SET credits=CASE tier WHEN 'regular' THEN 9223372036853775807 ELSE 2000000 END WHERE user_id='headroom'`);
+    const store = createBillingStore(db);
+    await store.setPrice('headroom-model', 1000000n, 'headroom');
+    await store.reserve({ id:'headroom-premium', accountId:'headroom', model:'headroom-model', inputBound:1n, outputBound:0n, tier:'premium' });
+    await app.register(paymentRoutes, { database:db, gateway, sessionUser:async () => 'headroom', baseURL:'http://local', creditsPerIdr:1000000n, minIdr:1, maxIdr:10, presets:[1] });
+    const post = (url:string, payload:object) => app.inject({ method:'POST', url, headers:{ origin:'http://local' }, payload });
+    const quote = (await post('/api/payments/quote', {amountIdr:1})).json();
+    const order = (await post('/api/payments/orders', {quoteId:quote.quoteId})).json();
+    await store.reserve({ id:'headroom-regular', accountId:'headroom', model:'headroom-model', inputBound:1n, outputBound:0n });
+    const body = {provider:'fixture', orderId:order.id, amountIdr:'1', currency:'IDR'};
+    // The held regular funds still count, but this payment fits exactly.
+    assert.equal((await post('/api/payments/confirmations', body)).statusCode, 200);
+    const quote2 = (await post('/api/payments/quote', {amountIdr:1})).json();
+    const order2 = (await post('/api/payments/orders', {quoteId:quote2.quoteId})).json();
+    assert.equal((await post('/api/payments/confirmations', {...body, orderId:order2.id})).statusCode, 409);
   } finally { await app.close(); }
 });
 

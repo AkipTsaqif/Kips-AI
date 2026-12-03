@@ -37,13 +37,13 @@ const base = SYNTHETIC_MERCHANT_QRIS.slice(0, -8).replace('5915SYNTHETIC STORE',
 const merchant = withCrc(base);
 
 test('bootstrap upgrades v7, preserves orders, is repeatable and detects existing 008', async () => {
-  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0 });
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 10);
+  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular' });
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 11);
   await prepare(f.database);
   await f.database.query('UPDATE kips_local_rehearsal SET version=7');
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 10);
-  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0 });
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 11);
+  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular' });
 });
 
 test('owner QRIS configuration validates, audits and applies only to new orders', async () => {

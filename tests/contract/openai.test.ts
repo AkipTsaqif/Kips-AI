@@ -50,6 +50,7 @@ test('zero funds rejects before executing the fixture', async () => {
   assert.equal((await fixture.database.query('SELECT count(*) FROM billing_reservation')).rows[0].count, '0');
   // Explicit test funding is confined to this disposable database.
   await fixture.database.query('UPDATE customer_balance SET credits = 1000000000 WHERE user_id = $1', [user.user.id]);
+  await fixture.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE tier = 'regular' AND user_id = $1", [user.user.id]);
 });
 
 test('returns validated buffered JSON and usage', async () => {

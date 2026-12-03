@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { MAX_UNITS, tokenCharge } from './fixed.js';
 
-type Reservation = { id: string; accountId: string; model: string; inputBound: bigint; outputBound: bigint };
+type Reservation = { id: string; accountId: string; model: string; inputBound: bigint; outputBound: bigint; tier?: 'regular' | 'premium' | 'unrestricted' };
 
 export function createBillingStore(db: Pool, generation?: () => string | undefined) {
   function throwIfAborted(signal?: AbortSignal) {
@@ -33,8 +33,9 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       throw error;
     } finally { client.release(); }
   }
-  async function lockAccount(client: PoolClient, accountId: string) {
-    const result = await client.query('SELECT credits FROM customer_balance WHERE user_id = $1 FOR UPDATE', [accountId]);
+  async function lockAccount(client: PoolClient, accountId: string, tier: string) {
+    if (tier === 'regular') await client.query('SELECT credits FROM customer_balance WHERE user_id = $1 FOR UPDATE', [accountId]);
+    const result = await client.query('SELECT credits FROM customer_tier_balance WHERE user_id = $1 AND tier = $2 FOR UPDATE', [accountId, tier]);
     if (!result.rowCount) throw new Error('Account not found');
     return BigInt(result.rows[0].credits);
   }
@@ -50,11 +51,12 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
     },
     async reserve(request: Reservation) {
       return transaction(async client => {
-        const available = await lockAccount(client, request.accountId);
+        const tier = request.tier ?? 'regular';
+        const available = await lockAccount(client, request.accountId, tier);
         const existing = await client.query('SELECT * FROM billing_reservation WHERE id = $1', [request.id]);
         if (existing.rowCount) {
           const row = existing.rows[0];
-          if (row.user_id !== request.accountId || row.model !== request.model || BigInt(row.input_bound) !== request.inputBound || BigInt(row.output_bound) !== request.outputBound) throw new Error('Reservation id conflict');
+          if (row.user_id !== request.accountId || row.tier !== tier || row.model !== request.model || BigInt(row.input_bound) !== request.inputBound || BigInt(row.output_bound) !== request.outputBound) throw new Error('Reservation id conflict');
           if (row.status !== 'held') throw new Error('Reservation already terminal');
           return { id: row.id as string, multiplier: BigInt(row.multiplier), hold: BigInt(row.hold_amount) };
         }
@@ -64,14 +66,18 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
         const multiplier = BigInt(price.rows[0].multiplier);
         const hold = tokenCharge(request.inputBound, request.outputBound, multiplier);
         if (hold > available) throw new Error('Insufficient balance');
-        await client.query('UPDATE customer_balance SET credits = credits - $1 WHERE user_id = $2', [hold.toString(), request.accountId]);
-        await client.query('INSERT INTO billing_reservation (id, user_id, model, price_version, multiplier, input_bound, output_bound, hold_amount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [request.id, request.accountId, request.model, price.rows[0].version, multiplier.toString(), request.inputBound.toString(), request.outputBound.toString(), hold.toString()]);
+        await client.query('UPDATE customer_tier_balance SET credits = credits - $1 WHERE user_id = $2 AND tier = $3', [hold.toString(), request.accountId, tier]);
+        if (tier === 'regular') await client.query('UPDATE customer_balance SET credits = credits - $1 WHERE user_id = $2', [hold.toString(), request.accountId]);
+        await client.query('INSERT INTO billing_reservation (id, user_id, model, price_version, multiplier, input_bound, output_bound, hold_amount, tier) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [request.id, request.accountId, request.model, price.rows[0].version, multiplier.toString(), request.inputBound.toString(), request.outputBound.toString(), hold.toString(), tier]);
         return { id: request.id, multiplier, hold };
       });
     },
     async settle(id: string, accountId: string, input: bigint, output: bigint, signal?: AbortSignal) {
       return transaction(async client => {
-        await lockAccount(client, accountId);
+        const tierResult = await client.query('SELECT tier FROM billing_reservation WHERE id = $1 AND user_id = $2', [id, accountId]);
+        if (!tierResult.rowCount) throw new Error('Reservation not found');
+        const tier = tierResult.rows[0].tier as string;
+        await lockAccount(client, accountId, tier);
         const result = await client.query('SELECT * FROM billing_reservation WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, accountId]);
         if (!result.rowCount) throw new Error('Reservation not found');
         const row = result.rows[0];
@@ -85,21 +91,26 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
         const hold = BigInt(row.hold_amount);
         if (charge > hold) throw new Error('Charge exceeds hold');
         await client.query(`UPDATE billing_reservation SET outcome = 'completed', status = $1, input_tokens = $2, output_tokens = $3, charge = $4 WHERE id = $5`, ['settled', input.toString(), output.toString(), charge.toString(), id]);
-        await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [(hold - charge).toString(), accountId]);
-        await client.query("INSERT INTO billing_ledger (id, user_id, reservation_id, amount, kind) VALUES ($1,$2,$3,$4,'charge')", [randomUUID(), accountId, id, (-charge).toString()]);
+        await client.query('UPDATE customer_tier_balance SET credits = credits + $1 WHERE user_id = $2 AND tier = $3', [(hold - charge).toString(), accountId, tier]);
+        if (tier === 'regular') await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [(hold - charge).toString(), accountId]);
+        await client.query("INSERT INTO billing_ledger (id, user_id, reservation_id, amount, kind, tier) VALUES ($1,$2,$3,$4,'charge',$5)", [randomUUID(), accountId, id, (-charge).toString(), tier]);
         return { charge };
       }, signal);
     },
     async release(id: string, accountId: string, outcome: 'interrupted' | 'failed' | 'recovered' = 'interrupted') {
       return transaction(async client => {
-        await lockAccount(client, accountId);
+        const tierResult = await client.query('SELECT tier FROM billing_reservation WHERE id = $1 AND user_id = $2', [id, accountId]);
+        if (!tierResult.rowCount) throw new Error('Reservation not found');
+        const tier = tierResult.rows[0].tier as string;
+        await lockAccount(client, accountId, tier);
         const result = await client.query('SELECT status, hold_amount FROM billing_reservation WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, accountId]);
         if (!result.rowCount) throw new Error('Reservation not found');
         const row = result.rows[0];
         if (row.status === 'released') return;
         if (row.status !== 'held') throw new Error('Reservation settled');
         await client.query("UPDATE billing_reservation SET status = 'released', outcome = $2 WHERE id = $1", [id, outcome]);
-        await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [row.hold_amount, accountId]);
+        await client.query('UPDATE customer_tier_balance SET credits = credits + $1 WHERE user_id = $2 AND tier = $3', [row.hold_amount, accountId, tier]);
+        if (tier === 'regular') await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [row.hold_amount, accountId]);
       });
     },
   };

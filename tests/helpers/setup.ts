@@ -19,7 +19,10 @@ export async function setup(options: { omitTopupRate?: boolean; omitMerchantQris
   if (!options.omitTopupRate) await database.query(await readFile('db/migrations/007_topup_rate.sql', 'utf8'));
   if (!options.omitMerchantQris) await database.query(await readFile('db/migrations/008_merchant_qris.sql', 'utf8'));
   if (!options.omitMerchantQris && !options.omitUniqueAmount) await database.query(await readFile('db/migrations/009_manual_unique_amount.sql', 'utf8'));
-  if (!options.omitMerchantQris && !options.omitUniqueAmount) await database.query(await readFile('db/migrations/010_upstream_tiers.sql', 'utf8'));
+  if (!options.omitMerchantQris && !options.omitUniqueAmount) {
+    await database.query(await readFile('db/migrations/010_upstream_tiers.sql', 'utf8'));
+    if (!options.omitTopupRate) await database.query(await readFile('db/migrations/011_tier_balances.sql', 'utf8'));
+  }
   const messages: { to: string; subject: string; url: string }[] = [];
   const baseURL = 'http://127.0.0.1:3000';
   const auth = createAuth(database, baseURL, 'local-test-secret-at-least-thirty-two-characters-long', { clientId: 'fixture', clientSecret: 'fixture' }, { async send(to, subject, url) { messages.push({ to, subject, url }); } });

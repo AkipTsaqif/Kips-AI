@@ -9,6 +9,7 @@ test('exclusive owner protects live holds; replacement recovers abandoned holds 
   const id = user.user.id;
   await f.database.query("INSERT INTO billing_price (model, multiplier, owner_id) VALUES ('fixture-enabled', 1000000, $1)", [id]);
   await f.database.query('UPDATE customer_balance SET credits = 10000000 WHERE user_id = $1', [id]);
+  await f.database.query("UPDATE customer_tier_balance SET credits = 10000000 WHERE tier = 'regular' AND user_id = $1", [id]);
   const first = f.createTestApp();
   const second = f.createTestApp();
   const replacement = f.createTestApp();
@@ -131,6 +132,7 @@ test('disconnect during settlement lock rolls back instead of charging', { timeo
   const id = account.user.id;
   const { key } = await createKeyStore(db).create(id);
   await db.query('UPDATE customer_balance SET credits=10000000 WHERE user_id=$1', [id]);
+  await db.query("UPDATE customer_tier_balance SET credits=10000000 WHERE tier = 'regular' AND user_id=$1", [id]);
   let continueStream!: () => void;
   const streamContinued = new Promise<void>(resolve => { continueStream = resolve; });
   let firstChunk!: () => void;
@@ -195,6 +197,7 @@ test('authenticated history isolates accounts and links known charges while pres
     const alice = await register('history-a@example.test');
     const bob = await register('history-b@example.test');
     await db.query('UPDATE customer_balance SET credits=10000000 WHERE user_id = ANY($1::text[])', [[alice.id, bob.id]]);
+    await db.query("UPDATE customer_tier_balance SET credits=10000000 WHERE tier = 'regular' AND user_id = ANY($1::text[])", [[alice.id, bob.id]]);
     const store = createBillingStore(db);
     for (const [id, accountId] of [['a1', alice.id], ['a2', alice.id], ['b1', bob.id]]) {
       await store.reserve({ id, accountId, model: 'fixture-enabled', inputBound: 3n, outputBound: 2n });
@@ -253,6 +256,7 @@ test('two keys share concurrent limits, 402 and 429 never reach upstream, and pr
     const send = (key: string, signal?: AbortSignal) => fetch(`${root}/v1/chat/completions`, { method: 'POST', signal, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture-enabled', messages: [{ role: 'user', content: 'hi' }], stream: true }) });
     assert.equal((await send(one)).status, 402); assert.equal(calls, 0);
     await db.query('UPDATE customer_balance SET credits=10000000 WHERE user_id=$1', [id]);
+    await db.query("UPDATE customer_tier_balance SET credits=10000000 WHERE tier = 'regular' AND user_id=$1", [id]);
     const controller = new AbortController();
     const pending = send(one, controller.signal).catch(() => undefined);
     await deadline(started);
@@ -274,6 +278,7 @@ test('lost ownership aborts live work and takeover recovers its hold exactly onc
   const account = await auth.api.signUpEmail({ body: { name: 'fence', email: 'fence@example.test', password: 'password-12345' } });
   const id = account.user.id; const key = (await createKeyStore(db).create(id)).key;
   await db.query('UPDATE customer_balance SET credits=10000000 WHERE user_id=$1', [id]);
+  await db.query("UPDATE customer_tier_balance SET credits=10000000 WHERE tier = 'regular' AND user_id=$1", [id]);
   let entered!: () => void; const started = new Promise<void>(resolve => { entered = resolve; });
   let aborted!: () => void; const stopped = new Promise<void>(resolve => { aborted = resolve; });
   const options = { auth, database: db, baseURL: 'http://127.0.0.1:3000' };
@@ -333,6 +338,7 @@ test('ownership loss during pending reserve cannot start upstream or strand cred
   const id = (await auth.api.signUpEmail({ body: { name: 'pending fence', email: 'pending-fence@example.test', password: 'password-12345' } })).user.id;
   const { key } = await createKeyStore(db).create(id);
   await db.query('UPDATE customer_balance SET credits=10000000 WHERE user_id=$1', [id]);
+  await db.query("UPDATE customer_tier_balance SET credits=10000000 WHERE tier = 'regular' AND user_id=$1", [id]);
   let calls = 0;
   const options = { auth, database: db, baseURL: 'http://127.0.0.1:3000' };
   const app = createApp({ ...options, streamSource: async function* () { calls++; yield 'Hello'; } });

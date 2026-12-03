@@ -184,3 +184,22 @@ test('owner WhatsApp contact is normalized, owner-only and visible to customers'
     await app.close();
   }
 });
+
+test('manual regular payment headroom excludes premium holds but includes regular holds', async () => {
+  const { app, post } = routes();
+  const { createBillingStore } = await import('../../apps/api/src/billing/store.js');
+  try {
+    await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('manual-headroom','Headroom','manual-headroom@test.invalid',true);
+      UPDATE customer_balance SET credits=9223372036853775807 WHERE user_id='manual-headroom';
+      UPDATE customer_tier_balance SET credits=CASE tier WHEN 'regular' THEN 9223372036853775807 ELSE 2000000 END WHERE user_id='manual-headroom'`);
+    const store = createBillingStore(db);
+    await store.setPrice('manual-headroom-model', 1000000n, 'owner');
+    await store.reserve({ id:'manual-premium', accountId:'manual-headroom', model:'manual-headroom-model', inputBound:1n, outputBound:0n, tier:'premium' });
+    await store.reserve({ id:'manual-regular', accountId:'manual-headroom', model:'manual-headroom-model', inputBound:1n, outputBound:0n });
+    const first = randomUUID(), second = randomUUID();
+    await createOrder(first, 'manual-headroom', 1);
+    await createOrder(second, 'manual-headroom', 1);
+    assert.equal((await post(`/api/owner/payments/orders/${first}/approve`, {amountIdr:1}, 'owner')).statusCode, 200);
+    assert.equal((await post(`/api/owner/payments/orders/${second}/approve`, {amountIdr:1}, 'owner')).statusCode, 409);
+  } finally { await app.close(); }
+});

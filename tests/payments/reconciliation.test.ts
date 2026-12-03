@@ -20,6 +20,8 @@ before(async () => {
   await db.query(await readFile('db/migrations/007_topup_rate.sql', 'utf8'));
   await db.query(await readFile('db/migrations/008_merchant_qris.sql', 'utf8'));
   await db.query(await readFile('db/migrations/009_manual_unique_amount.sql', 'utf8'));
+  await db.query(await readFile('db/migrations/010_upstream_tiers.sql', 'utf8'));
+  await db.query(await readFile('db/migrations/011_tier_balances.sql', 'utf8'));
   await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true)`);
 });
 

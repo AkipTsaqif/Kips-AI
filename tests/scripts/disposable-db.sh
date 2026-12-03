@@ -5,6 +5,7 @@ case "$suite" in
   identity) testpath=identity/identity ;;
   contract) testpath=contract/openai ;;
   billing) testpath=billing/store ;;
+  tier-balances) testpath=billing/tier-balances ;;
   gateway) testpath=gateway/integration ;;
   e2e) testpath=e2e/customer-flow ;;
   portal-flow) testpath=e2e/portal-flow ;;

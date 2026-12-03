@@ -28,7 +28,8 @@
     "test:dev:smoke": "sh tests/scripts/dev-smoke.sh",
     "test:portal:firefox": "npm run build && playwright test --config tests/portal/firefox.playwright.config.ts",
     "test:dev:firefox": "DEV_PLAYWRIGHT_CONFIG=tests/dev/firefox.playwright.config.ts sh tests/scripts/dev-smoke.sh",
-    "test:merchant-qris": "sh tests/scripts/disposable-db.sh merchant-qris"
+    "test:merchant-qris": "sh tests/scripts/disposable-db.sh merchant-qris",
+    "test:tier-balances": "sh tests/scripts/disposable-db.sh tier-balances"
   },
   "dependencies": {
     "@fontsource/pt-sans": "5.3.0",

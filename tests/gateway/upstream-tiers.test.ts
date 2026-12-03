@@ -134,6 +134,7 @@ test('owner connects the regular tier; customers get its models and calls use th
   const chat = (model: string) => fetch(`${root}/v1/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }] }) });
   assert.equal((await chat('fixture-enabled')).status, 404, 'fixture model is gone once a tier is connected');
   await f.database.query('UPDATE customer_balance SET credits = 1000000000 WHERE user_id = $1', [customerId]);
+  await f.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE tier = 'regular' AND user_id = $1", [customerId]);
   assert.equal((await chat('gpt-mini')).status, 503, 'no price yet');
   assert.equal((await post('/api/owner/prices', { model: 'fixture-enabled', multiplier: '1' }, owner)).status, 400);
   assert.equal((await post('/api/owner/prices', { model: 'gpt-mini', multiplier: '1' }, owner)).status, 201);

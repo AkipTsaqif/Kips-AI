@@ -15,7 +15,7 @@ export async function prepareDatabase(env: NodeJS.ProcessEnv, connect = (url: st
   try {
     const objects = await db.query("SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' UNION ALL SELECT 1 FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema','public') AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%' UNION ALL SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' UNION ALL SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' LIMIT 1");
     if (objects.rowCount !== 0) throw new Error('Disposable database schema is not empty');
-    for (const file of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql', '007_topup_rate.sql', '008_merchant_qris.sql', '009_manual_unique_amount.sql', '010_upstream_tiers.sql']) await db.query(await readFile(`db/migrations/${file}`, 'utf8'));
+    for (const file of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql', '007_topup_rate.sql', '008_merchant_qris.sql', '009_manual_unique_amount.sql', '010_upstream_tiers.sql', '011_tier_balances.sql']) await db.query(await readFile(`db/migrations/${file}`, 'utf8'));
     await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true),('b','B','b@test.invalid',true)`);
     return db;
   } catch (error) { await db.end(); throw error; }

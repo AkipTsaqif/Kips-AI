@@ -9,7 +9,7 @@ import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
 // upstreamSecret encrypts owner-entered OmniRoute keys (Owner models page).
 type LocalOptions = { databaseURL: string; origin: string; host: string; port: number; password: string; authSecret: string; upstreamSecret?: string };
 const root = new URL('../../', import.meta.url);
-const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers'];
+const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances'];
 
 export async function prepare(db: pg.Pool) {
   const client = await db.connect();
@@ -21,7 +21,7 @@ export async function prepare(db: pg.Pool) {
       const objects = await client.query("SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace LIMIT 1");
       if (objects.rowCount) throw new Error('Refusing a nonempty database without the local rehearsal marker');
       for (const name of migrations) await client.query(await readFile(new URL(`db/migrations/${name}.sql`, root), 'utf8'));
-      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (10)");
+      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (11)");
     } else if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=6')).rowCount) {
       const rate = await client.query("SELECT to_regclass('public.payment_topup_rate') AS rate");
       if (!rate.rows[0].rate) await client.query(await readFile(new URL('db/migrations/007_topup_rate.sql', root), 'utf8'));
@@ -41,7 +41,12 @@ export async function prepare(db: pg.Pool) {
       const tiers = await client.query("SELECT to_regclass('public.upstream_tier') AS tiers");
       if (!tiers.rows[0].tiers) await client.query(await readFile(new URL('db/migrations/010_upstream_tiers.sql', root), 'utf8'));
       await client.query('UPDATE kips_local_rehearsal SET version=10 WHERE version=9');
-    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=10')).rowCount) throw new Error('Unsupported rehearsal database version');
+    }
+    if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=10')).rowCount) {
+      const balances = await client.query("SELECT to_regclass('public.customer_tier_balance') AS balances");
+      if (!balances.rows[0].balances) await client.query(await readFile(new URL('db/migrations/011_tier_balances.sql', root), 'utf8'));
+      await client.query('UPDATE kips_local_rehearsal SET version=11 WHERE version=10');
+    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=11')).rowCount) throw new Error('Unsupported rehearsal database version');
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }

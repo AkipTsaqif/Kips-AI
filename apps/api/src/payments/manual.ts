@@ -282,7 +282,7 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
       if (!balanceResult.rowCount) throw new Error('Account not found');
       const available = BigInt(balanceResult.rows[0].credits);
       const holds = BigInt((await client.query(
-        "SELECT COALESCE(SUM(hold_amount::numeric), 0)::text AS amount FROM billing_reservation WHERE user_id = $1 AND status = 'held'",
+        "SELECT COALESCE(SUM(hold_amount::numeric), 0)::text AS amount FROM billing_reservation WHERE user_id = $1 AND status = 'held' AND tier = 'regular'",
         [order.user_id],
       )).rows[0].amount);
       const credits = BigInt(order.credits);
@@ -304,6 +304,7 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
       const ledgerId = randomUUID();
       await client.query("INSERT INTO billing_ledger (id, user_id, amount, kind) VALUES ($1, $2, $3, 'funding')", [ledgerId, order.user_id, credits.toString()]);
       const updatedBalance = await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [credits.toString(), order.user_id]);
+      await client.query("UPDATE customer_tier_balance SET credits = credits + $1 WHERE user_id = $2 AND tier = 'regular'", [credits.toString(), order.user_id]);
       if (!updatedBalance.rowCount) throw new Error('Account not found');
       const markedApproved = await client.query(
         `UPDATE payment_manual_claim

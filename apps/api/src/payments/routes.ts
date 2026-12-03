@@ -150,7 +150,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
         // P3 serializes all changes to available balance and holds on this row.
         const balance = await client.query('SELECT credits FROM customer_balance WHERE user_id=$1 FOR UPDATE', [row.user_id]);
         if (!balance.rowCount) throw new Error('Account not found');
-        const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held'", [row.user_id]);
+        const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held' AND tier='regular'", [row.user_id]);
         if (BigInt(balance.rows[0].credits) + BigInt(holds.rows[0].amount) + BigInt(row.credits) > MAX_UNITS) {
           await recordReconciliation(client, confirmation, 'balance_overflow');
           await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
@@ -158,6 +158,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
         const ledgerId = randomUUID();
         await client.query("INSERT INTO billing_ledger (id,user_id,amount,kind) VALUES ($1,$2,$3,'funding')", [ledgerId, row.user_id, row.credits]);
         const updated = await client.query('UPDATE customer_balance SET credits=credits+$1 WHERE user_id=$2', [row.credits, row.user_id]);
+      await client.query("UPDATE customer_tier_balance SET credits=credits+$1 WHERE user_id=$2 AND tier='regular'", [row.credits, row.user_id]);
         if (!updated.rowCount) throw new Error('Account not found');
         await client.query("UPDATE payment_order SET status='paid',ledger_id=$1 WHERE id=$2", [ledgerId, row.id]);
       }

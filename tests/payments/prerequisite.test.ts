@@ -40,7 +40,7 @@ test('failed suite prerequisite prevents every database test from running', asyn
     for (const env of [base, { ...base, TEST_DATABASE_URL: `postgres://postgres:${token}@127.0.0.1:1234/payments_${token}`, PAYMENTS_TEST_CONTAINER: `kips-payments-${token}`, PAYMENTS_TEST_TOKEN: token }]) {
       const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', 'tests/payments/payments.test.ts'], { env, encoding: 'utf8', timeout: 15000 });
       assert.equal(result.status, 1, result.stderr);
-      assert.match(result.stdout, /cancelled 4/);
+      assert.match(result.stdout, /cancelled 5/);
       assert.match(result.stdout, /pass 0/);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
