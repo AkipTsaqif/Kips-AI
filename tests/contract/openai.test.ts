@@ -102,7 +102,9 @@ test('incomplete fixture stream releases its hold without charging', async () =>
   try {
     const url = `${await emptyApp.listen({ host: '127.0.0.1', port: 0 })}/v1`;
     const before = (await fixture.database.query("SELECT count(*) FROM billing_ledger WHERE kind = 'charge'")).rows[0].count;
-    await assert.rejects(rawStream(url, true));
+    const chunks = await rawStream(url, true);
+    assert.equal(chunks.at(-1).choices[0].finish_reason, 'error');
+    assert.ok(chunks.at(-1).error);
     assert.equal((await fixture.database.query("SELECT count(*) FROM billing_ledger WHERE kind = 'charge'")).rows[0].count, before);
     assert.equal((await fixture.database.query("SELECT status FROM billing_reservation ORDER BY ctid DESC LIMIT 1")).rows[0].status, 'released');
   } finally { await emptyApp.close(); app = fixture.createTestApp(); baseURL = `${await app.listen({ host: '127.0.0.1', port: 0 })}/v1`; }

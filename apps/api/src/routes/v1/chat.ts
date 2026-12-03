@@ -32,6 +32,23 @@ function usageReport(value: unknown, headers?: UpstreamHeaders): UsageReport | u
 function sanitize(message: unknown) {
   return typeof message === 'string' ? message.replace(/(sk-|kips_|Bearer\s)[^\s"]+/gi, '[redacted]').slice(0, 300) : 'The model provider could not process the request.';
 }
+async function* abortableFixture(source: AsyncGenerator<string>, signal: AbortSignal) {
+  let rejectAbort!: (error: Error) => void;
+  const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+  const onAbort = () => rejectAbort(new Error('interrupted'));
+  signal.addEventListener('abort', onAbort, { once: true });
+  if (signal.aborted) onAbort();
+  try {
+    while (true) {
+      const next = await Promise.race([source.next(), aborted]);
+      if (next.done) return;
+      yield next.value;
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    if (signal.aborted) void source.return(undefined).catch(() => {});
+  }
+}
 async function readBytes(upstream: UpstreamResponse, max = 20 * 1024 * 1024) {
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -140,6 +157,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     const send = (chunk: unknown) => { if (!disconnected && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`); };
     const keepalive = setInterval(() => { if (!disconnected && !reply.raw.destroyed) reply.raw.write(': keepalive\n\n'); }, 15000);
     let final: UsageReport | undefined;
+    let errorSent = false;
     try {
       if (upstream) {
         for await (const event of parseSse(upstream.bytes())) {
@@ -150,6 +168,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
             const err = record(chunk.error);
             const safeError = { message: sanitize(err?.message), type: typeof err?.type === 'string' ? err.type.slice(0, 80) : 'upstream_error', code: typeof err?.code === 'string' ? err.code.slice(0, 80) : 'upstream_error' };
             send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: safeError });
+            errorSent = true;
             throw new GatewayError(502, 'upstream_error', safeError.message, 'upstream_error');
           }
           if (!Array.isArray(chunk.choices)) throw new Error('Invalid SSE choices');
@@ -162,22 +181,22 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
             if (ttft === undefined && delta && (delta.content || delta.tool_calls || delta.reasoning || delta.reasoning_content || delta.function_call)) ttft = Date.now() - started;
           }
           if (!chunk.choices.length && (!parsed || !stream_options?.include_usage)) continue;
-          send({ ...chunk, id, model });
+          send({ ...chunk, id, model, ...(chunk.choices.length && stream_options?.include_usage ? { usage: null } : {}) });
         }
       } else {
         let first = true, output = '';
-        for await (const part of (ctx.options.streamSource ?? fixtureStream)(Number(route.outputBound), controller.signal)) {
+        for await (const part of abortableFixture((ctx.options.streamSource ?? fixtureStream)(Number(route.outputBound), controller.signal), controller.signal)) {
           output += part;
           if (!pieces.join('').startsWith(output)) throw new Error('Invalid fixture output');
           ttft ??= Date.now() - started;
-          send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content: part }, finish_reason: null }] });
+          send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content: part }, finish_reason: null }], ...(stream_options?.include_usage ? { usage: null } : {}) });
           first = false;
         }
         if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
         const raw = ctx.options.finalUsage ? ctx.options.finalUsage() : fixtureUsage;
         final = usageReport(raw);
         finishReason = 'stop';
-        send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+        send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(stream_options?.include_usage ? { usage: null } : {}) });
         if (stream_options?.include_usage && final) send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [], usage: raw });
       }
       if (disconnected || controller.signal.aborted) throw new Error('interrupted');
@@ -190,7 +209,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
         await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
         terminal = true;
       } else await release(asGatewayError(error).code ?? 'upstream_error');
-      if (!disconnected && ((error instanceof UpstreamClientError && error.kind === 'timeout') || (error instanceof GatewayError && error.code === 'missing_usage'))) { const mapped = asGatewayError(error); send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
+      if (!disconnected && !errorSent) { const mapped = asGatewayError(error); send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
     } finally {
       clearInterval(keepalive);
       if (!disconnected && !reply.raw.destroyed) reply.raw.end('data: [DONE]\n\n');

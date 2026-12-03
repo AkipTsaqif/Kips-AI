@@ -176,7 +176,7 @@ test('customer playground is billed to the model tier like an API call and marke
   // Upstream failure releases the hold: no charge.
   const beforeFail = (await balances()).premium;
   failChat = true;
-  assert.equal((await ask('big', [{ role: 'user', content: 'x' }])).status, 500);
+  assert.equal((await ask('big', [{ role: 'user', content: 'x' }])).status, 502);
   failChat = false;
   assert.equal((await balances()).premium, beforeFail);
 });
