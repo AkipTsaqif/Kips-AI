@@ -25,10 +25,10 @@ test('migration preserves legacy funds and initializes users without legacy bala
   assert.deepEqual(await balances('missing'), expected('0'));
 });
 test('bootstrap upgrades v10 and re-entry preserves funds', async () => {
-  assert.equal((await db.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 13);
+  assert.equal((await db.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 14);
   await db.query('UPDATE kips_local_rehearsal SET version=10');
   await prepare(db);
-  assert.equal((await db.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 13);
+  assert.equal((await db.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 14);
   assert.deepEqual(await balances('old'), expected('10000000'));
 });
 test('new user receives three zero balances', async () => {

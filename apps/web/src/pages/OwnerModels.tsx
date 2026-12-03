@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, tierLabel, type ModelTest, type Price, type UpstreamConnection, type UpstreamOverview, type Tier } from '../api.js';
+import { api, ApiError, modelTestResults, readinessItems, tierLabel, type ModelCapabilities, type ModelReadiness, type ModelTest, type Price, type UpstreamConnection, type UpstreamOverview, type Tier, type UpstreamInput } from '../api.js';
 import { formatDate, formatDateTitle } from '../format.js';
 import { useGuardedAction } from '../hooks/useGuardedAction.js';
 import { useLatest } from '../hooks/useLatest.js';
@@ -22,19 +22,20 @@ function ConnectionStatus({ connection }: { connection: UpstreamConnection | nul
 }
 
 /** One-click owner test of a model. Not billed to any customer; logged on the server. */
-function ModelTestButton({ boundary, model, disabled, onTested }: Pick<VerifiedPortal, 'boundary'> & { model: string; disabled: boolean; onTested: (result: ModelTest) => void }) {
+function ModelTestButton({ boundary, model, disabled, capabilities, onTested }: Pick<VerifiedPortal, 'boundary'> & { model: string; disabled: boolean; capabilities?: ModelCapabilities; onTested: (result: ModelTest) => void }) {
   const action = useGuardedAction(boundary);
   const mounted = useMounted();
-  const [result, setResult] = useState<ModelTest | null>(null);
+  const [results, setResults] = useState<ModelTest[]>([]);
   const [failure, setFailure] = useState('');
   function test() {
     setFailure('');
     void action.run(async () => {
       try {
-        const next = await api.testModel(model);
+        const response = await api.testModel(model, undefined, 'all');
         if (!mounted() || !boundary.isCurrent()) return;
-        setResult(next);
-        onTested(next);
+        const next = modelTestResults(response);
+        setResults(next);
+        for (const item of next) onTested(item);
       } catch (error) {
         if (mounted() && boundary.isCurrent()) setFailure(errorText(error));
       }
@@ -42,9 +43,16 @@ function ModelTestButton({ boundary, model, disabled, onTested }: Pick<VerifiedP
   }
   return <div className="flex min-w-0 flex-col items-end gap-1">
     <Button type="button" size="sm" variant="outline" disabled={disabled || action.pending} onClick={test} aria-label={`Test ${model}`}>{action.pending ? 'Testing…' : 'Test'}</Button>
-    {result && <p className="text-right text-xs" data-testid={`test-result-${model}`}>
-      {result.ok ? <><Badge variant="green">Works</Badge> {(result.latencyMs / 1000).toFixed(1)} s · {result.inputTokens} in / {result.outputTokens} out{result.reply ? <> · <span className="break-words">“{result.reply.slice(0, 60)}”</span></> : null}</> : <><Badge variant="red">Failed</Badge> <span className="break-words">{result.error}</span></>}
-    </p>}
+    {results.length > 0 && <div className="space-y-1 text-right text-xs" data-testid={`test-result-${model}`}>
+      {results.map(result => <p key={`${result.id}-${result.mode ?? 'basic'}`}>
+        <Badge variant={result.ok ? 'green' : 'red'}>{result.ok ? 'Works' : 'Failed'}</Badge>{result.mode && <><span className="ml-1">{result.mode}</span></>}{' '}
+        {(result.latencyMs / 1000).toFixed(1)} s{result.ttftMs != null ? ` · TTFT ${(result.ttftMs / 1000).toFixed(1)} s` : ''}
+        {result.inputTokens != null && result.outputTokens != null ? ` · ${result.inputTokens} in / ${result.outputTokens} out` : ''}
+        {!result.ok && result.error ? <> · <span className="break-words">{result.error}</span></> : null}
+        {result.ok && result.reply ? <> · <span className="break-words">“{result.reply.slice(0, 60)}”</span></> : null}
+      </p>)}
+      {capabilities?.tools && !results.some(result => result.mode === 'tools') && <p className="text-muted-foreground">Tools probe not returned.</p>}
+    </div>}
     {failure && <p className="text-right text-xs text-red-700 dark:text-red-400">{failure}</p>}
   </div>;
 }
@@ -56,20 +64,25 @@ function TestLog({ items }: { items: ModelTest[] }) {
     <p className="text-sm text-muted-foreground">Owner tests go straight to OmniRoute and are not charged to any customer. Each test sends a short prompt with a 64-token output cap.</p>
     <ul className="divide-y rounded-lg border" aria-label="Recent model tests">
       {items.map(item => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-        <span className="flex min-w-0 items-center gap-2"><Badge variant={item.ok ? 'green' : 'red'}>{item.ok ? 'OK' : 'Failed'}</Badge><code className="break-all">{item.model}</code><span className="text-muted-foreground">{tierLabel(item.tier)}</span></span>
-        <span className="text-xs text-muted-foreground">{item.ok ? `${item.inputTokens} in / ${item.outputTokens} out · ` : `${item.error} · `}{(item.latencyMs / 1000).toFixed(1)} s{item.createdAt ? <> · <time title={formatDateTitle(item.createdAt)}>{formatDate(item.createdAt)}</time></> : null}</span>
+        <span className="flex min-w-0 items-center gap-2"><Badge variant={item.ok ? 'green' : 'red'}>{item.ok ? 'OK' : 'Failed'}</Badge><code className="break-all">{item.model}</code><span className="text-muted-foreground">{tierLabel(item.tier)}</span>{item.mode && <Badge variant="neutral">{item.mode}</Badge>}</span>
+        <span className="text-xs text-muted-foreground">{item.ok ? `${item.inputTokens ?? 0} in / ${item.outputTokens ?? 0} out · ` : `${item.error} · `}{(item.latencyMs / 1000).toFixed(1)} s{item.ttftMs != null ? ` · TTFT ${(item.ttftMs / 1000).toFixed(1)} s` : ''}{item.createdAt ? <> · <time title={formatDateTitle(item.createdAt)}>{formatDate(item.createdAt)}</time></> : null}</span>
       </li>)}
     </ul>
   </Card>;
 }
 
-function TierCard({ tier, boundary, connection, prices, duplicates, onChanged, onTested }: Pick<VerifiedPortal, 'boundary'> & { tier: Tier; connection: UpstreamConnection | null; prices: Map<string, Price>; duplicates: Set<string>; onChanged: (next: UpstreamConnection | null) => void; onTested: (result: ModelTest) => void }) {
+function TierCard({ tier, boundary, connection, prices, duplicates, readiness, onChanged, onTested, onHealthCleared }: Pick<VerifiedPortal, 'boundary'> & { tier: Tier; connection: UpstreamConnection | null; prices: Map<string, Price>; duplicates: Set<string>; readiness: Map<string, ModelReadiness>; onChanged: (next: UpstreamConnection | null) => void; onTested: (result: ModelTest) => void; onHealthCleared: (model: string) => void }) {
   const label = tier[0].toUpperCase() + tier.slice(1);
   const [baseURL, setBaseURL] = useState(connection?.baseURL ?? '');
   const [apiKey, setApiKey] = useState('');
   const [inputBound, setInputBound] = useState(String(connection?.inputBound ?? DEFAULT_INPUT_BOUND));
   const [outputBound, setOutputBound] = useState(String(connection?.outputBound ?? DEFAULT_OUTPUT_BOUND));
+  const [defaultOutputHold, setDefaultOutputHold] = useState(String(connection?.defaultOutputHold ?? 1024));
+  const [timeoutFirstToken, setTimeoutFirstToken] = useState(String(Math.round((connection?.timeoutFirstTokenMs ?? 120000) / 1000)));
+  const [timeoutIdle, setTimeoutIdle] = useState(String(Math.round((connection?.timeoutIdleMs ?? 90000) / 1000)));
+  const [timeoutTotal, setTimeoutTotal] = useState(String(Math.round((connection?.timeoutTotalMs ?? 900000) / 1000)));
   const [allowInsecureHttp, setAllowInsecureHttp] = useState(connection?.allowInsecureHttp ?? false);
+  const [trustedPrivateHttp, setTrustedPrivateHttp] = useState(connection?.trustedPrivateHttp ?? false);
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState('');
   const action = useGuardedAction(boundary);
@@ -78,8 +91,15 @@ function TierCard({ tier, boundary, connection, prices, duplicates, onChanged, o
 
   const plainHttp = isPlainHttp(baseURL);
   const bounds = [Number(inputBound), Number(outputBound)];
+  const advanced = [Number(defaultOutputHold), Number(timeoutFirstToken), Number(timeoutIdle), Number(timeoutTotal)];
   const boundsValid = bounds.every(value => Number.isSafeInteger(value) && value >= 1 && value <= 10_000_000);
-  const canSave = baseURL.trim() !== '' && (apiKey.trim() !== '' || connection !== null) && boundsValid && (!plainHttp || allowInsecureHttp);
+  const advancedValid = Number.isSafeInteger(advanced[0]) && advanced[0] >= 1 && advanced[0] <= 10_000_000
+    && Number.isSafeInteger(advanced[1]) && advanced[1] >= 1 && advanced[1] <= 900
+    && Number.isSafeInteger(advanced[2]) && advanced[2] >= 1 && advanced[2] <= 900
+    && Number.isSafeInteger(advanced[3]) && advanced[3] >= 1 && advanced[3] <= 3_600;
+  const canSave = baseURL.trim() !== '' && (apiKey.trim() !== '' || connection !== null) && boundsValid && advancedValid && (!plainHttp || allowInsecureHttp || trustedPrivateHttp);
+  const hasStoredAdvancedSettings = connection !== null && [connection.defaultOutputHold, connection.timeoutFirstTokenMs, connection.timeoutIdleMs, connection.timeoutTotalMs].some(value => value !== undefined);
+  const advancedChanged = hasStoredAdvancedSettings || trustedPrivateHttp || advanced[0] !== 1024 || advanced[1] !== 120 || advanced[2] !== 90 || advanced[3] !== 900;
 
   function run(label: string, fn: () => Promise<UpstreamConnection | null>, done: (next: UpstreamConnection | null) => string) {
     setMessage(label);
@@ -102,17 +122,37 @@ function TierCard({ tier, boundary, connection, prices, duplicates, onChanged, o
   function save(event: FormEvent) {
     event.preventDefault();
     if (!canSave) return;
-    run('Connecting to OmniRoute and loading models…', () => api.saveUpstream(tier, {
+    const input: UpstreamInput = {
       baseURL: baseURL.trim(),
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       allowInsecureHttp: plainHttp && allowInsecureHttp,
       inputBound: bounds[0],
       outputBound: bounds[1],
-    }), next => `Saved. OmniRoute returned ${next?.models.length ?? 0} model${next?.models.length === 1 ? '' : 's'}.`);
+      ...(advancedChanged ? {
+        defaultOutputHold: advanced[0],
+        timeoutFirstTokenMs: advanced[1] * 1000,
+        timeoutIdleMs: advanced[2] * 1000,
+        timeoutTotalMs: advanced[3] * 1000,
+        trustedPrivateHttp,
+      } : {}),
+    };
+    run('Connecting to OmniRoute and loading models…', () => api.saveUpstream(tier, input), next => `Saved. OmniRoute returned ${next?.models.length ?? 0} model${next?.models.length === 1 ? '' : 's'}.`);
   }
 
   const models = connection?.models ?? [];
   const unpriced = models.filter(model => !duplicates.has(model) && !prices.has(model));
+  const modelCapabilities = connection?.capabilities ?? {};
+  const capabilityBadges = (capabilities: ModelCapabilities | undefined) => {
+    if (!capabilities) return null;
+    const items: string[] = [];
+    if (capabilities.contextLength != null) items.push(`Context ${(capabilities.contextLength / 1000).toFixed(capabilities.contextLength >= 10000 ? 0 : 1)}k`);
+    if (capabilities.maxOutputTokens != null) items.push(`Max output ${capabilities.maxOutputTokens.toLocaleString()}`);
+    if (capabilities.vision) items.push('Vision');
+    if (capabilities.tools) items.push('Tools');
+    if (capabilities.reasoning) items.push('Reasoning');
+    if (capabilities.structuredOutput) items.push('JSON output');
+    return items.map(item => <Badge key={item} variant="neutral">{item}</Badge>);
+  };
 
   return <Card className="space-y-5 p-5" data-testid={`tier-${tier}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -137,6 +177,19 @@ function TierCard({ tier, boundary, connection, prices, duplicates, onChanged, o
         <Field label="Output token limit" type="number" inputMode="numeric" min={1} step={1} value={outputBound} onChange={event => setOutputBound(event.target.value)} required />
       </div>
       <p className="text-sm text-muted-foreground">Each call holds (input + output limit) × multiplier tokens from the balance, then charges the real usage. The output limit is sent as <code>max_tokens</code>.</p>
+      <details className="rounded-lg border p-4">
+        <summary className="cursor-pointer font-semibold">Advanced</summary>
+        <div className="mt-4 space-y-4">
+          <p className="text-sm text-muted-foreground">Timeouts are entered in seconds. The API stores milliseconds. The default output hold applies when a customer does not set a maximum output.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Default output hold (tokens)" type="number" min={1} step={1} value={defaultOutputHold} onChange={event => setDefaultOutputHold(event.target.value)} required />
+            <Field label="First-token timeout (seconds)" type="number" min={1} step={1} value={timeoutFirstToken} onChange={event => setTimeoutFirstToken(event.target.value)} required />
+            <Field label="Idle timeout (seconds)" type="number" min={1} step={1} value={timeoutIdle} onChange={event => setTimeoutIdle(event.target.value)} required />
+            <Field label="Total timeout (seconds)" type="number" min={1} step={1} value={timeoutTotal} onChange={event => setTimeoutTotal(event.target.value)} required />
+          </div>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={trustedPrivateHttp} onChange={event => setTrustedPrivateHttp(event.target.checked)} /> <span><strong>Trusted private network (plain HTTP)</strong><span className="block text-muted-foreground">Allow plain HTTP without the consent checkbox for private network hosts only. Public hosts are always rejected.</span></span></label>
+        </div>
+      </details>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={action.pending || !canSave}>{action.pending ? 'Working…' : connection ? 'Save and reload models' : 'Connect and load models'}</Button>
         {connection && <Button type="button" variant="outline" disabled={action.pending} onClick={() => run('Loading models from OmniRoute…', () => api.refreshUpstream(tier), next => `Reloaded. OmniRoute returned ${next?.models.length ?? 0} model${next?.models.length === 1 ? '' : 's'}.`)}>Reload models</Button>}
@@ -172,10 +225,18 @@ function TierCard({ tier, boundary, connection, prices, duplicates, onChanged, o
           <ul className="divide-y rounded-lg border" aria-label={`${label} tier models`}>
             {models.map(model => {
               const price = prices.get(model);
-              return <li key={model} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2 text-sm" data-testid={`model-${model}`}>
-                <span className="flex min-w-0 flex-wrap items-center gap-2"><code className="min-w-0 break-all">{model}</code>
-                {duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}</span>
-                <ModelTestButton boundary={boundary} model={model} disabled={duplicates.has(model)} onTested={onTested} />
+              const readinessItem = readiness.get(`${tier}:${model}`) ?? readiness.get(model);
+              const blockers = readinessItem?.blockers ?? (duplicates.has(model) ? ['Duplicate model'] : !price ? ['No price'] : []);
+              return <li key={model} className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-3 py-3 text-sm" data-testid={`model-${model}`}>
+                <div className="min-w-0 space-y-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2"><code className="min-w-0 break-all">{model}</code>
+                    {readinessItem?.ready ? <Badge variant="green">Ready for customers</Badge> : duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}
+                  </div>
+                  <div className="flex flex-wrap gap-1">{capabilityBadges(readinessItem?.capabilities ?? modelCapabilities[model])}</div>
+                  {blockers.length > 0 && <ul className="list-disc pl-5 text-xs text-amber-800 dark:text-amber-200">{blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>}
+                  {readinessItem?.degraded && <div className="flex flex-wrap items-center gap-2 text-xs"><Badge variant="red">Degraded: {readinessItem.degraded.failures} failures</Badge><Button type="button" size="sm" variant="ghost" onClick={() => onHealthCleared(model)}>Mark healthy</Button></div>}
+                </div>
+                <ModelTestButton boundary={boundary} model={model} disabled={duplicates.has(model)} capabilities={readinessItem?.capabilities ?? modelCapabilities[model]} onTested={onTested} />
               </li>;
             })}
           </ul>
@@ -190,12 +251,30 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [tests, setTests] = useState<ModelTest[]>([]);
+  const [readiness, setReadiness] = useState<Map<string, ModelReadiness>>(new Map());
   const latest = useLatest(boundary);
+  const readinessLatest = useLatest(boundary);
   const testsLatest = useLatest(boundary);
 
   async function loadTests() {
     const ticket = testsLatest.begin();
     try { const result = await api.modelTests(); if (ticket.isLatest()) setTests(result.items); } catch { /* the log is informational */ }
+  }
+
+  async function loadReadiness() {
+    const ticket = readinessLatest.begin();
+    try {
+      const result = readinessItems(await api.ownerReadiness());
+      if (!ticket.isLatest()) return;
+      setReadiness(new Map(result.flatMap(item => [[`${item.tier}:${item.model}`, item], [item.model, item]])));
+    } catch { /* readiness is supplementary to the connections page */ }
+  }
+
+  async function clearHealth(model: string) {
+    try {
+      await api.clearModelHealth(model);
+      if (boundary.isCurrent()) await loadReadiness();
+    } catch { /* keep the degraded state visible when the action fails */ }
   }
 
   async function loadPrices() {
@@ -225,7 +304,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
     await loadPrices();
   }
 
-  useEffect(() => { void load(); void loadTests(); }, []);
+  useEffect(() => { void load(); void loadTests(); void loadReadiness(); }, []);
 
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
@@ -236,7 +315,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
       {overview && !overview.available && <Notice variant="warning">Key storage is not configured on this server. Set <code>KIPS_UPSTREAM_SECRET</code> (32+ characters) and restart.</Notice>}
       {overview?.envOverride && <Notice variant="warning">The server was started with a fixed OmniRoute model from environment variables. Customers use that model, not the tier connections below, until it is restarted without <code>KIPS_LOCAL_MODEL_MODE=omniroute</code>.</Notice>}
       {overview?.duplicates?.length ? <Notice variant="warning">Listed by more than one tier — not offered: {overview.duplicates.join(', ')}</Notice> : null}
-      {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])} onTested={() => void loadTests()}
+      {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])} readiness={readiness} onTested={() => { void loadTests(); void loadReadiness(); }} onHealthCleared={model => { void clearHealth(model); }}
         onChanged={next => { setOverview(current => {
           if (!current) return current;
           const tiers = current.tiers.map(item => item.tier === tier ? { ...item, connection: next } : item);

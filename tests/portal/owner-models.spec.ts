@@ -61,7 +61,7 @@ test('owner connects the regular tier, sees loaded models and which need a price
   expect(puts.at(-1)).toEqual({ baseURL: 'https://omni.example.test/v1', apiKey: KEY, allowInsecureHttp: false, inputBound: 16000, outputBound: 4000 });
   expect(await page.content()).not.toContain(KEY);
   const list = page.getByRole('list', { name: 'Regular tier models' });
-  await expect(list.getByRole('listitem')).toHaveCount(2);
+  await expect(list.locator(':scope > li')).toHaveCount(2);
   await expect(page.getByTestId('model-gpt-mini')).toContainText('× 1.5');
   await expect(page.getByTestId('model-claude-lite')).toContainText('No price');
   await expect(card.getByText('1 model has no price')).toBeVisible();
@@ -69,7 +69,7 @@ test('owner connects the regular tier, sees loaded models and which need a price
   // Reload calls the refresh endpoint and shows the new list.
   await page.getByRole('button', { name: 'Reload models', exact: true }).click();
   await expect(card.getByTestId('tier-message')).toHaveText('Reloaded. OmniRoute returned 3 models.');
-  await expect(list.getByRole('listitem')).toHaveCount(3);
+  await expect(list.locator(':scope > li')).toHaveCount(3);
   expect(refreshes).toBe(1);
 
   // Saving again without a key sends no apiKey field.

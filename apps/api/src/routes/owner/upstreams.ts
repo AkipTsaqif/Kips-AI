@@ -16,7 +16,18 @@ export function registerOwnerUpstreams(app: FastifyInstance, ctx: AppContext) {
     for (const { connection } of tiers) for (const model of connection?.models ?? []) { if (seen.has(model)) duplicates.add(model); else seen.add(model); }
     return { available: true, envOverride: Boolean(ctx.omniRoute), customerTier: 'regular', tiers, duplicates: [...duplicates].sort() };
   });
-  app.put<{ Params: { tier: Tier }; Body: { baseURL: string; apiKey?: string; allowInsecureHttp?: boolean; inputBound: number; outputBound: number } }>('/api/owner/upstreams/:tier', {
+  app.put<{ Params: { tier: Tier }; Body: {
+    baseURL: string;
+    apiKey?: string;
+    allowInsecureHttp?: boolean;
+    inputBound: number;
+    outputBound: number;
+    defaultOutputHold?: number;
+    timeoutFirstTokenMs?: number;
+    timeoutIdleMs?: number;
+    timeoutTotalMs?: number;
+    trustedPrivateHttp?: boolean;
+  } }>('/api/owner/upstreams/:tier', {
     preHandler: [ctx.requireOrigin, ctx.requireOwner],
     schema: {
       params: { type: 'object', required: ['tier'], properties: { tier: ctx.tierSchema } },
@@ -26,13 +37,40 @@ export function registerOwnerUpstreams(app: FastifyInstance, ctx: AppContext) {
         allowInsecureHttp: { type: 'boolean' },
         inputBound: { type: 'integer', minimum: 1, maximum: 10000000 },
         outputBound: { type: 'integer', minimum: 1, maximum: 10000000 },
+        defaultOutputHold: { type: 'integer', minimum: 1, maximum: 10000000 },
+        timeoutFirstTokenMs: { type: 'integer', minimum: 1000, maximum: 900000 },
+        timeoutIdleMs: { type: 'integer', minimum: 1000, maximum: 900000 },
+        timeoutTotalMs: { type: 'integer', minimum: 1000, maximum: 3600000 },
+        trustedPrivateHttp: { type: 'boolean' },
       } },
     },
   }, async (request, reply) => {
     if (!ctx.upstreams) return reply.code(503).send({ error: 'Set KIPS_UPSTREAM_SECRET on the server to store OmniRoute keys.', code: 'not_available' });
     try {
-      const { baseURL, apiKey, allowInsecureHttp = false, inputBound: inBound, outputBound: outBound } = request.body;
-      return await ctx.upstreams.save(request.params.tier, ctx.ownerId()!, { baseURL: baseURL.trim(), apiKey, allowInsecureHttp, inputBound: inBound, outputBound: outBound });
+      const {
+        baseURL,
+        apiKey,
+        allowInsecureHttp = false,
+        inputBound: inBound,
+        outputBound: outBound,
+        defaultOutputHold,
+        timeoutFirstTokenMs,
+        timeoutIdleMs,
+        timeoutTotalMs,
+        trustedPrivateHttp = false,
+      } = request.body;
+      return await ctx.upstreams.save(request.params.tier, ctx.ownerId()!, {
+        baseURL: baseURL.trim(),
+        apiKey,
+        allowInsecureHttp,
+        inputBound: inBound,
+        outputBound: outBound,
+        defaultOutputHold,
+        timeoutFirstTokenMs,
+        timeoutIdleMs,
+        timeoutTotalMs,
+        trustedPrivateHttp,
+      });
     } catch (error) { return upstreamError(reply, error); }
   });
   app.post<{ Params: { tier: Tier } }>('/api/owner/upstreams/:tier/refresh', {

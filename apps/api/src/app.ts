@@ -8,6 +8,7 @@ import { registerAuth } from './routes/auth.js';
 import { registerAccount, registerBalance } from './routes/account.js';
 import { registerOwnerUpstreams, registerOwnerUpstreamDelete } from './routes/owner/upstreams.js';
 import { registerOwnerModelTests } from './routes/owner/model-tests.js';
+import { registerOwnerReadiness } from './routes/owner/readiness.js';
 import { registerOwnerPricing } from './routes/owner/pricing.js';
 import { registerOwnerTopup } from './routes/owner/topup.js';
 import { registerOwnerMerchant } from './routes/owner/merchant.js';
@@ -81,6 +82,7 @@ export function createApp(options: CreateAppOptions) {
   registerAccount(app, ctx);
   registerOwnerUpstreams(app, ctx);
   registerOwnerModelTests(app, ctx);
+  registerOwnerReadiness(app, ctx);
   registerOwnerUpstreamDelete(app, ctx);
   registerBalance(app, ctx);
   registerHistory(app, ctx);

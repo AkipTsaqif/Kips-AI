@@ -2,9 +2,52 @@ export type MerchantQrisEntry = { version: string; merchantName: string; merchan
 export type Account = { id: string; email: string; isOwner: boolean; models: { id: string; tier: Tier }[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
 export type Tier = 'regular' | 'premium' | 'unrestricted';
-export type UpstreamConnection = { tier: Tier; baseURL: string; apiKeyLast4: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number; models: string[]; modelsRefreshedAt: string | null; lastError: string | null; lastCheckedAt: string | null; updatedAt: string };
+export type ModelCapabilities = {
+  contextLength?: number;
+  maxOutputTokens?: number;
+  vision?: boolean;
+  tools?: boolean;
+  reasoning?: boolean;
+  structuredOutput?: boolean;
+  kind?: string;
+  pricingUsdPerMillion?: { input?: number; output?: number };
+};
+
+export type UpstreamConnection = {
+  tier: Tier;
+  baseURL: string;
+  apiKeyLast4: string;
+  allowInsecureHttp: boolean;
+  inputBound: number;
+  outputBound: number;
+  defaultOutputHold?: number;
+  timeoutFirstTokenMs?: number;
+  timeoutIdleMs?: number;
+  timeoutTotalMs?: number;
+  trustedPrivateHttp?: boolean;
+  models: string[];
+  capabilities?: Record<string, ModelCapabilities>;
+  modelsRefreshedAt: string | null;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  updatedAt: string;
+};
 export type UpstreamOverview = { available: boolean; envOverride: boolean; customerTier: Tier; duplicates: string[]; tiers: { tier: Tier; connection: UpstreamConnection | null }[] };
-export type UpstreamInput = { baseURL: string; apiKey?: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number };
+
+/** Settings sent by the owner models page. Timeouts are milliseconds at the API boundary. */
+export type UpstreamInput = {
+  baseURL: string;
+  apiKey?: string;
+  allowInsecureHttp: boolean;
+  inputBound: number;
+  outputBound: number;
+  defaultOutputHold?: number;
+  timeoutFirstTokenMs?: number;
+  timeoutIdleMs?: number;
+  timeoutTotalMs?: number;
+  trustedPrivateHttp?: boolean;
+};
+
 export const tiers: Tier[] = ['regular', 'premium', 'unrestricted'];
 export const tierLabel = (tier: Tier) => tier[0].toUpperCase() + tier.slice(1);
 export type TopupRate = { tier: Tier; version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
@@ -15,7 +58,45 @@ export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired';
 export type Order = { tier?: Tier; id: string; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 export type PlaygroundReply = { id: string; model: string; choices: { message: { role: 'assistant'; content: string }; finish_reason: string }[]; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }; kips: { tier: Tier | null; latencyMs: number } };
-export type ModelTest = { id: string; tier: Tier; model: string; ok: boolean; latencyMs: number; inputTokens?: number | null; outputTokens?: number | null; finishReason?: string | null; error?: string | null; reply?: string; replyPreview?: string | null; createdAt?: string };
+export type ModelTestMode = 'basic' | 'stream' | 'tools' | 'all';
+export type ModelTest = { id: string; tier: Tier; model: string; mode?: Exclude<ModelTestMode, 'all'>; ok: boolean; latencyMs: number; ttftMs?: number | null; inputTokens?: number | null; outputTokens?: number | null; finishReason?: string | null; error?: string | null; reply?: string; replyPreview?: string | null; createdAt?: string };
+
+/** The aggregate returned when an owner asks the API to run more than one probe. */
+export type ModelTestResponse = ModelTest & {
+  tests?: ModelTest[];
+  results?: ModelTest[];
+  subResults?: ModelTest[];
+};
+
+export type ModelReadinessTest = { ok: boolean; at: string | null; ttftMs?: number | null };
+export type ModelDegraded = { since: string | null; failures: number; lastError: string | null };
+export type ModelReadiness = {
+  model: string;
+  tier: Tier;
+  connected: boolean;
+  duplicate: boolean;
+  priced: boolean;
+  multiplier: string | null;
+  lastBasic: ModelReadinessTest | null;
+  lastStream: ModelReadinessTest | null;
+  lastTools?: ModelReadinessTest | null;
+  degraded: ModelDegraded | null;
+  capabilities: ModelCapabilities;
+  ready: boolean;
+  blockers: string[];
+};
+export type ModelReadinessPayload = ModelReadiness[] | { items: ModelReadiness[] } | { models: ModelReadiness[] };
+
+export const modelTestResults = (response: ModelTestResponse): ModelTest[] => {
+  const nested = response.tests ?? response.results ?? response.subResults;
+  if (nested?.length) return nested;
+  return [response];
+};
+
+export const readinessItems = (payload: ModelReadinessPayload): ModelReadiness[] => {
+  if (Array.isArray(payload)) return payload;
+  return 'items' in payload ? payload.items : payload.models;
+};
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type OwnerPaymentOrder = { tier?: Tier; orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
 export type OwnerPaymentOrders = { items: OwnerPaymentOrder[]; nextCursor?: string | null };
@@ -75,13 +156,15 @@ export const api = {
   account: () => request<Account>('/api/account'),
   prices: () => request<Price[]>('/api/owner/prices'),
   upstreams: () => request<UpstreamOverview>('/api/owner/upstreams'),
-  testModel: (model: string, prompt?: string) => request<ModelTest>('/api/owner/model-tests', 'POST', prompt ? { model, prompt } : { model }),
+  testModel: (model: string, prompt?: string, mode: ModelTestMode = 'all') => request<ModelTestResponse>('/api/owner/model-tests', 'POST', prompt ? { model, prompt, mode } : { model, mode }),
   modelTests: () => request<{ items: ModelTest[] }>('/api/owner/model-tests'),
   playground: (model: string, messages: ChatMessage[]) => request<PlaygroundReply>('/api/playground/completions', 'POST', { model, messages }),
   saveUpstream: (tier: Tier, input: UpstreamInput) => request<UpstreamConnection>(`/api/owner/upstreams/${tier}`, 'PUT', input),
   refreshUpstream: (tier: Tier) => request<UpstreamConnection>(`/api/owner/upstreams/${tier}/refresh`, 'POST', {}),
   removeUpstream: (tier: Tier) => request<void>(`/api/owner/upstreams/${tier}`, 'DELETE'),
   setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
+  ownerReadiness: () => request<ModelReadinessPayload>('/api/owner/readiness'),
+  clearModelHealth: (model: string) => request<void>(`/api/owner/model-health/${encodeURIComponent(model)}/clear`, 'POST', {}),
   merchantQris: () => request<{ current: (MerchantQrisEntry & { payload: string }) | null; history: MerchantQrisEntry[]; usingDemo: boolean }>('/api/owner/merchant-qris'),
   setMerchantQris: (payload: string) => request<{ version: string; merchantName: string; effectiveAt: string }>('/api/owner/merchant-qris', 'POST', { payload }),
   topupRate: () => request<{ tiers: Record<Tier, { current: TopupRate | null; history: TopupRate[] }>; current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),

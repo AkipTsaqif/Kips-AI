@@ -65,6 +65,7 @@ before(async () => {
     '011_tier_balances.sql',
     '012_playground.sql',
     '013_production_gateway.sql',
+    '014_model_test_kind.sql',
   ]) {
     await database.query(await readFile(`db/migrations/${file}`, 'utf8'));
   }
