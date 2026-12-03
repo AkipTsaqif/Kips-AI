@@ -126,8 +126,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
    * Charges the full real usage: (prompt + completion) x multiplier. The charge may exceed
    * the hold; the difference (overage) is taken from the tier balance, which may go negative.
    */
-  async function settleUsage(id: string, accountId: string, usage: UsageReport, stats: RequestStats = {}, signal?: AbortSignal, legacyBounds = false) {
-    const input = BigInt(usage.promptTokens), output = BigInt(usage.completionTokens);
+  async function settleInternal(id: string, accountId: string, input: bigint, output: bigint, usage: Partial<UsageReport>, stats: RequestStats = {}, signal?: AbortSignal, legacyBounds = false) {
     if (input < 0n || output < 0n) throw new Error('Invalid usage');
     const production = await productionSchema();
     return transaction(async client => {
@@ -165,6 +164,11 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       await client.query("INSERT INTO billing_ledger (id, user_id, reservation_id, amount, kind, tier) VALUES ($1,$2,$3,$4,'charge',$5)", [randomUUID(), accountId, id, (-charge).toString(), tier]);
       return { charge, overage };
     }, signal);
+  }
+
+  async function settleUsage(id: string, accountId: string, usage: UsageReport, stats: RequestStats = {}, signal?: AbortSignal) {
+    if (!Number.isSafeInteger(usage.promptTokens) || !Number.isSafeInteger(usage.completionTokens)) throw new Error('Invalid usage');
+    return settleInternal(id, accountId, BigInt(usage.promptTokens), BigInt(usage.completionTokens), usage, stats, signal);
   }
 
   async function releaseCall(id: string, accountId: string, outcome: 'interrupted' | 'failed' | 'recovered' = 'interrupted', stats: RequestStats = {}) {
@@ -231,7 +235,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       });
     },
     async settle(id: string, accountId: string, input: bigint, output: bigint, signal?: AbortSignal) {
-      const result = await settleUsage(id, accountId, { promptTokens: Number(input), completionTokens: Number(output) }, {}, signal, true);
+      const result = await settleInternal(id, accountId, input, output, {}, {}, signal, true);
       return { charge: result.charge };
     },
     async release(id: string, accountId: string, outcome: 'interrupted' | 'failed' | 'recovered' = 'interrupted') {
