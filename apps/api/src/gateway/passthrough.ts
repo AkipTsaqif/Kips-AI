@@ -68,6 +68,9 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   let reservation: string | undefined;
   let terminal = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let phaseTimeout: ReturnType<typeof setTimeout> | undefined;
+  const expire = () => { timedOut = true; controller.abort(); };
+  const armPhase = (ms: number) => { if (phaseTimeout) clearTimeout(phaseTimeout); phaseTimeout = setTimeout(expire, ms); };
   let timedOut = false;
   const streamed = body.stream === true;
   try {
@@ -94,7 +97,8 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     if (endpoint === 'messages') for (const name of ['anthropic-version', 'anthropic-beta']) { const value = request.headers[name]; if (typeof value === 'string') headers[name] = value; }
     const path = mode === 'count' ? 'messages/count_tokens' : responseId ? `responses/${encodeURIComponent(responseId)}` : endpoint;
     if (mode === 'create' || mode === 'count') headers['content-type'] = 'application/json';
-    timeout = setTimeout(() => { timedOut = true; controller.abort(); }, settings.timeoutTotalMs ?? 900000);
+    timeout = setTimeout(expire, settings.timeoutTotalMs ?? 900000);
+    armPhase(settings.timeoutFirstTokenMs ?? 120000);
     const response = await (ctx.options.upstreamFetch ?? fetch)(`${normalizeBaseURL(settings.baseURL, settings.allowInsecureHttp === true || settings.trustedPrivateHttp === true)}/${path}`, { method: mode === 'get' ? 'GET' : mode === 'delete' ? 'DELETE' : 'POST', headers, ...(mode === 'create' || mode === 'count' ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: 'error' });
     if (!response.ok) {
       const status = [400, 404, 413, 422, 429].includes(response.status) ? response.status : 502;
@@ -109,6 +113,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       const decoder = new TextDecoder(); let pending = ''; let inputUsage: Obj = {}; let final: UsageReport | null = null; let failed = false; let completed = false;
       while (true) {
         const chunk = await reader.read(); if (chunk.done) break;
+        if (chunk.value.byteLength) armPhase(settings.timeoutIdleMs ?? 90000);
         if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
         pending += decoder.decode(chunk.value, { stream: true });
         if (Buffer.byteLength(pending) > 4 * 1024 * 1024) { controller.abort(); throw new Error('stream buffer exceeds size limit'); }
@@ -150,6 +155,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       const chunk = await reader.read(); if (chunk.done) break;
       size += chunk.value.byteLength;
       if (size > 16 * 1024 * 1024) { controller.abort(); throw new Error('response exceeds size limit'); }
+      if (chunk.value.byteLength) armPhase(settings.timeoutIdleMs ?? 90000);
       chunks.push(chunk.value);
     }
     const result = obj(JSON.parse(Buffer.concat(chunks).toString('utf8')));
@@ -164,7 +170,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   } catch (error) {
     if (reply.raw.headersSent) {
       if (!reply.raw.destroyed && !reply.raw.writableEnded) {
-        const event = endpoint === 'messages' ? { type: 'error', error: { type: 'api_error', message: 'The upstream request failed.' } } : { type: 'error', code: 'upstream_error', message: 'The upstream request failed.' };
+        const event = endpoint === 'messages' ? { type: 'error', error: { type: timedOut ? 'timeout_error' : 'api_error', message: timedOut ? 'The upstream request timed out.' : 'The upstream request failed.' } } : { type: 'error', code: timedOut ? 'timeout' : 'upstream_error', message: timedOut ? 'The upstream request timed out.' : 'The upstream request failed.' };
         reply.raw.end(`event: error\ndata: ${JSON.stringify(event)}\n\n`);
       }
       return reply;
@@ -174,6 +180,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     return fail(reply, timedOut ? 504 : 502, timedOut ? 'timeout' : 'upstream_error', timedOut ? 'Upstream timed out' : 'Upstream request failed');
   } finally {
     if (timeout) clearTimeout(timeout);
+    if (phaseTimeout) clearTimeout(phaseTimeout);
     if (reservation && !terminal && ctx.fenceAlive()) { try { await ctx.billing.releaseCall(reservation, who.accountId, controller.signal.aborted && !timedOut ? 'interrupted' : 'failed', { streamed, cancelled: controller.signal.aborted && !timedOut }); } catch { /* fence recovery handles outstanding holds */ } }
     controller.abort(); ctx.activeControllers.delete(controller); admission.release(); reply.raw.off('close', onClose);
   }
