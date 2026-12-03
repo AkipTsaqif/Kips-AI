@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Call, type Order } from '../api.js';
+import { api, tierLabel, type Call, type Order, type Tier } from '../api.js';
 import { formatCredits, formatDate, formatDateTitle, formatIdr } from '../format.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
 import { BalanceStat } from '../ui/balance-stat.js';
@@ -8,19 +8,20 @@ import { Button, Card, CopyButton, Countdown, DataTable, EmptyState, Notice, Pag
 const columns: DataTableColumn<Call>[] = [
   { key: 'time', header: 'Time', mobileHeader: true, cell: call => <time title={formatDateTitle(call.createdAt)}>{formatDate(call.createdAt)}</time> },
   { key: 'model', header: 'Model', cell: call => call.model },
+  { key: 'tier', header: 'Tier', cell: call => call.tier ? tierLabel(call.tier) : 'Unavailable' },
   { key: 'status', header: 'Status', mobileHeader: true, cell: call => <StatusBadge status={call.status} /> },
   { key: 'credits', header: 'Tokens used', align: 'right', cell: call => call.creditsDeducted == null ? 'Unavailable' : formatCredits(call.creditsDeducted) },
 ];
 
 export function Overview({ boundary, checking, error }: VerifiedPortal) {
-  const [balance, setBalance] = useState<string>();
+  const [balance, setBalance] = useState<Record<Tier, string>>();
   const [order, setOrder] = useState<Order>();
   const [calls, setCalls] = useState<Call[]>();
   const [expired, setExpired] = useState(false);
 
   useEffect(() => {
     let active = true;
-    void api.balance().then(value => { if (active && boundary.isCurrent()) setBalance(value.availableCredits); }).catch(() => {});
+    void api.balance().then(value => { if (active && boundary.isCurrent()) setBalance(value.balances); }).catch(() => {});
     void api.orders().then(value => { if (active && boundary.isCurrent()) setOrder(value.items[0]); }).catch(() => {});
     void api.calls().then(value => { if (active && boundary.isCurrent()) setCalls(value.items.slice(0, 5)); }).catch(() => {});
     return () => { active = false; };

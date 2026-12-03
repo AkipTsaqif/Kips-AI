@@ -75,7 +75,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await navigate(pageA, 'Top up');
     await expect(pageA.getByRole('heading', { name: 'Top up' })).toBeVisible();
     await pageA.getByRole('button', { name: 'Rp 10', exact: true }).click();
-    await expect(pageA.getByText('You get 10 tokens')).toBeVisible();
+    await expect(pageA.getByText('You get 10 Regular tokens')).toBeVisible();
     await pageA.getByRole('button', { name: 'Pay Rp 10', exact: true }).click();
     const orderCard = pageA.locator('[data-order-id]');
     await expect(orderCard).toHaveAttribute('data-order-status', 'pending');
@@ -89,7 +89,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     assert.match(payable, /^Rp [0-9,]+$/);
     await pageA.getByRole('button', { name: "I've paid" }).click();
     await expect(pageA.getByText(/^Thanks! We will add the tokens/)).toBeVisible();
-    await expect(pageA.getByText(/^Available tokens: 0$/)).toBeVisible();
+    await expect(pageA.getByText(/^Regular tokens: 0$/)).toBeVisible();
     await expect(pageA.locator('svg[role="img"]')).toHaveCount(0);
     ownerContext = await browser.newContext();
     const ownerPage = await ownerContext.newPage();
@@ -101,7 +101,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await expect(claim).toHaveCount(0);
     await pageA.getByRole('button', { name: 'Refresh payment', exact: true }).click();
     await expect(pageA.getByText(new RegExp(`^Payment ${escapeRegExp(orderId)}: paid`))).toBeAttached();
-    await expect(pageA.getByText(/^Available tokens: 10$/)).toBeVisible();
+    await expect(pageA.getByText(/^Regular tokens: 10$/)).toBeVisible();
 
     // Key creation is real; the secret is then used against the real gateway in this context.
     await navigate(pageA, 'API keys');
@@ -126,7 +126,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
 
     await navigate(pageA, 'Overview');
     await pageA.reload();
-    await expect(pageA.getByText(/^Available tokens: 5$/)).toBeVisible();
+    await expect(pageA.getByText(/^Regular tokens: 5$/)).toBeVisible();
     await navigate(pageA, 'Usage');
     await expect(pageA.getByTestId(/^call-/).filter({ visible: true })).toHaveCount(1);
 
@@ -155,7 +155,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     }), { timeout: 10_000 }).toBe('interrupted');
 
     await navigate(pageA, 'Overview');
-    await expect(pageA.getByText(/^Available tokens: 5$/)).toBeVisible();
+    await expect(pageA.getByText(/^Regular tokens: 5$/)).toBeVisible();
     await navigate(pageA, 'Usage');
     await pageA.reload();
     const recordsA = pageA.getByTestId(/^call-/).filter({ visible: true });
@@ -174,7 +174,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
 
     // Reload B after A's records exist so a broken global list cannot pass from an early empty load.
     await pageB.reload();
-    await expect(pageB.getByText(/^Available tokens: 0$/)).toBeVisible();
+    await expect(pageB.getByText(/^Regular tokens: 0$/)).toBeVisible();
     // B is isolated both in a separate browser context and when A's page switches accounts.
     await navigate(pageB, 'Top up');
     await expect(pageB.getByText('No top-ups yet.')).toBeVisible();
@@ -197,7 +197,7 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await pageA.getByRole('button', { name: 'Open navigation' }).click();
     await expect(pageA.locator('.app-sidebar').getByText('b@example.test', { exact: true })).toBeVisible();
     await pageA.getByRole('button', { name: 'Open navigation' }).click();
-    await expect(pageA.getByText(/^Available tokens: 0$/)).toBeVisible();
+    await expect(pageA.getByText(/^Regular tokens: 0$/)).toBeVisible();
     await navigate(pageA, 'Top up');
     await expect(pageA.getByText('No top-ups yet.')).toBeVisible();
     await expect(pageA.getByTestId(/^payment-/)).toHaveCount(0);

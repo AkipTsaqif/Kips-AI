@@ -246,7 +246,7 @@ export function createApp(options: CreateAppOptions) {
     }
     const rows = await database.query(`SELECT r.*, to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time, l.id AS ledger_id FROM billing_reservation r LEFT JOIN billing_ledger l ON l.reservation_id = r.id WHERE r.user_id = $1 AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2::timestamptz, $3::text)) ORDER BY r.created_at DESC, r.id DESC LIMIT $4`, [current.user.id, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1]);
     const page = rows.rows.slice(0, limit);
-    const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
+    const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, tier: row.tier, status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
     const last = page.at(-1);
     return { items, nextCursor: rows.rows.length > limit && last ? Buffer.from(JSON.stringify({ createdAt: last.cursor_time, id: last.id })).toString('base64url') : null };
   });

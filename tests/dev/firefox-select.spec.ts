@@ -11,7 +11,7 @@ test('Firefox model select remains interactive', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Your workspace' })).toBeVisible();
   await page.goto('/owner/pricing');
   const select = page.getByRole('combobox', { name: 'Model' });
-  await expect(select).toHaveText('fixture-enabled', { timeout: 5000 });
+  await expect(select).toHaveText('fixture-enabled · Regular', { timeout: 5000 });
   let sessions = 0;
   page.on('request', request => { if (request.url().includes('/api/auth/get-session')) sessions++; });
   await select.evaluate(element => {
@@ -28,8 +28,8 @@ test('Firefox model select remains interactive', async ({ page }) => {
     document.addEventListener('visibilitychange', () => state.events.push(document.visibilityState));
   });
   await select.click();
-  await page.getByRole('option', { name: 'fixture-enabled' }).click();
-  await expect(select).toHaveText('fixture-enabled');
+  await page.getByRole('option', { name: 'fixture-enabled · Regular' }).click();
+  await expect(select).toHaveText('fixture-enabled · Regular');
   const state = await select.evaluate(element => {
     const state = (window as any).__selectTest;
     return { same: state.element === element, hidden: state.hidden, events: state.events };

@@ -3,7 +3,7 @@ import { Upload } from 'lucide-react';
 import { DataTable } from '../ui/data-table.js';
 import type {VerifiedPortal} from '../usePortalSession.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type OwnerPaymentOrder } from '../api.js';
+import { api, tierLabel, ApiError, type OwnerPaymentOrder } from '../api.js';
 import { usePaged } from '../hooks/usePaged.js';
 import { formatCredits, formatDate, formatIdr } from '../format.js';
 import { Button, Card, CopyButton, Field, Notice, PageHeader, StatusBadge } from '../ui/index.js';
@@ -63,7 +63,7 @@ function OrderRow({ item, boundary, onApproved }: OrderRowProps) {
   return <li data-testid={`order-${item.orderId}`}>
     <Card className="min-w-0 space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-3"><span className="text-2xl font-bold" data-testid="order-amount">{formatIdr(item.amountIdr)}</span><code className="text-sm">{item.reference}</code></div>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-3"><span className="text-2xl font-bold" data-testid="order-amount">{formatIdr(item.amountIdr)}</span><span className="rounded-md border px-2 py-1 text-sm">{tierLabel(item.tier ?? 'regular')}</span><code className="text-sm">{item.reference}</code></div>
         <StatusBadge status={status} />
       </div>
       <div className="grid min-w-0 gap-4 md:grid-cols-2">

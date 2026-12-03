@@ -5,20 +5,20 @@ const out = process.env.UI_REVIEW_OUT ?? 'docs/restructure/baseline';
 const now = Date.now();
 const iso = (m: number) => new Date(now + m * 60000).toISOString();
 const orders = [
-  { id: 'ord_01JABCDEF123456', status: 'claimed', amountIdr: 50000, credits: '50000', createdAt: iso(-30), expiresAt: iso(30), manualReview: true },
+  { id: 'ord_01JABCDEF123456', tier: 'premium', status: 'claimed', amountIdr: 50000, credits: '50000', createdAt: iso(-30), expiresAt: iso(30), manualReview: true },
   { id: 'ord_01JABCDEF999999', status: 'paid', amountIdr: 100000, credits: '100000', createdAt: iso(-3000), expiresAt: iso(-2900), manualReview: true },
   { id: 'ord_01JABCDEF777777', status: 'expired', amountIdr: 25000, credits: '25000', createdAt: iso(-9000), expiresAt: iso(-8900), manualReview: true },
 ];
 const pending = { id: 'ord_01JNEW', reference: 'KP-01JNEW00', status: 'pending', amountIdr: 50137, uniqueCodeIdr: 137, baseAmountIdr: 50000, credits: '50000', createdAt: iso(0), expiresAt: iso(15), manualReview: true, qrisPayload: '00020101021226670016COM.NOBUBANK.WWW01189360050300000898240214KIPS5204481253033605802ID5909KIPS AI6007JAKARTA6304ABCD' };
-const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', status: i === 2 ? 'interrupted' : i === 1 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
+const calls = Array.from({ length: 3 }, (_, i) => ({ requestId: `req_${i}abcdef0123456789`, model: 'fixture-enabled', tier: i === 1 ? 'premium' : 'regular', status: i === 2 ? 'interrupted' : i === 1 ? 'failed' : 'completed', createdAt: iso(-i * 60), inputTokens: 1200 + i, outputTokens: i === 2 ? null : 340, multiplier: '1.000000', creditsDeducted: '1540', ledgerEntryId: i === 2 ? null : `led_${i}xyz` }));
 
 async function mock(page: any, configured = false) {
   await page.route('**/api/**', (r: any) => {
     const url = new URL(r.request().url()); const p = url.pathname;
     if (p === '/api/auth/get-session') return r.fulfill({ json: session });
     if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: [{ id: 'fixture-enabled', tier: 'regular' }, { id: 'model-b', tier: 'premium' }] } });
-    if (p === '/api/balance') return r.fulfill({ json: { availableCredits: '123456' } });
-    if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000], tokensRate: { idrPerMillionTokens: 15000 } } });
+    if (p === '/api/balance') return r.fulfill({ json: { balances: { regular: '123456', premium: '45678', unrestricted: '1234' }, availableCredits: '123456' } });
+    if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, tokensRate: { idrPerMillionTokens: 15000 } } });
     if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
     if (/\/api\/payments\/orders?\/[^/]+$/.test(p) || /orders\/ord_/.test(p)) return r.fulfill({ json: pending });
     if (p.includes('orders') && r.request().method() === 'POST') return r.fulfill({ json: pending });
@@ -28,7 +28,7 @@ async function mock(page: any, configured = false) {
     if (p === '/api/keys') return r.fulfill({ json: [{ id: 'key_01JA1', created_at: iso(-500), revoked_at: null }, { id: 'key_01JA0', created_at: iso(-9000), revoked_at: iso(-600) }] });
     if (p.includes('calls')) return r.fulfill({ json: { items: calls, nextCursor: 'y' } });
     if (p === '/api/owner/merchant-qris') { const current = configured ? { version: '1', merchantName: 'Example Store', merchantCity: 'Bandung', ownerAccountId: 'owner-1', effectiveAt: iso(-10), payload: 'example' } : null; return r.fulfill({ json: { current, history: current ? [current] : [], usingDemo: !configured } }); }
-    if (p === '/api/owner/topup-rate') { const rate = { version: '1', idrPerMillionTokens: 15000, ownerAccountId: 'owner-1', effectiveAt: iso(-10) }; return r.fulfill({ json: { current: rate, history: [rate], defaultIdrPerMillionTokens: null } }); }
+    if (p === '/api/owner/topup-rate') { const rate = { version: '1', idrPerMillionTokens: 15000, ownerAccountId: 'owner-1', effectiveAt: iso(-10) }; return r.fulfill({ json: { tiers: { regular: { current: rate, history: [rate] }, premium: { current: null, history: [] }, unrestricted: { current: null, history: [] } }, current: rate, history: [rate], defaultIdrPerMillionTokens: null } }); }
     if (p === '/api/owner/upstreams') { const connection = (tier: string) => ({ tier, baseURL: 'https://omni.example.test/v1', apiKeyLast4: '1234', allowInsecureHttp: false, inputBound: 16000, outputBound: 4000, models: [tier + '-model', 'shared-model'], modelsRefreshedAt: iso(-10), lastError: null, lastCheckedAt: iso(-10), updatedAt: iso(-10) }); return r.fulfill({ json: { available: true, envOverride: false, duplicates: ['shared-model'], tiers: [{ tier: 'regular', connection: connection('regular') }, { tier: 'premium', connection: connection('premium') }, { tier: 'unrestricted', connection: null }] } }); }
     if (p === '/api/owner/prices') return r.fulfill({ json: [{ version: '3', model: 'fixture-enabled', multiplier: '1.250000', ownerAccountId: 'owner-1', effectiveAt: iso(-10) }, { version: '2', model: 'fixture-enabled', multiplier: '1.000000', ownerAccountId: 'owner-1', effectiveAt: iso(-9000) }] });
     return r.fulfill({ json: { items: [], nextCursor: null } });

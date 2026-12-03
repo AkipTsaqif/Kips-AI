@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Price, type TopupRate } from '../api.js';
+import { api, tierLabel, tiers, type Tier, type Price, type TopupRate } from '../api.js';
 import { formatDate, formatDateTitle, formatIdr } from '../format.js';
 import { useAccount } from '../hooks/useAccount.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
@@ -15,6 +15,7 @@ const columns: DataTableColumn<Price>[] = [
 
 const rateColumns: DataTableColumn<TopupRate>[] = [
   { key: 'version', header: 'Version', mobileHeader: true, cell: rate => rate.version },
+  { key: 'tier', header: 'Tier', cell: rate => tierLabel(rate.tier) },
   { key: 'rate', header: 'Rp per 1M tokens', align: 'right', cell: rate => formatIdr(rate.idrPerMillionTokens) },
   { key: 'effective', header: 'Effective at', cell: rate => <time title={formatDateTitle(rate.effectiveAt)}>{formatDate(rate.effectiveAt)}</time> },
   { key: 'owner', header: 'Owner', cell: rate => <code className="block truncate" title={rate.ownerAccountId}>{rate.ownerAccountId || 'Unavailable'}</code> },
@@ -25,6 +26,7 @@ type RateData = Awaited<ReturnType<typeof api.topupRate>>;
 function TopupRateCard({ boundary }: Pick<VerifiedPortal, 'boundary'>) {
   const [data, setData] = useState<RateData>();
   const [value, setValue] = useState('');
+  const [tier, setTier] = useState<Tier>('regular');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -56,7 +58,7 @@ function TopupRateCard({ boundary }: Pick<VerifiedPortal, 'boundary'>) {
     setPending(true);
     setMessage('');
     try {
-      await api.setTopupRate(number);
+      await api.setTopupRate(tier, number);
       if (!active.current || !boundary.isCurrent()) return;
       await load();
       if (active.current && boundary.isCurrent()) setMessage('Rate saved.');
@@ -71,19 +73,20 @@ function TopupRateCard({ boundary }: Pick<VerifiedPortal, 'boundary'>) {
   return <Card className="space-y-4 p-5">
     <h2 className="text-xl font-bold">Top-up rate</h2>
     <p>How many tokens a customer gets per rupiah. Applies to new quotes only.</p>
-    {data && (data.current ? <p>{formatIdr(data.current.idrPerMillionTokens)} per 1M tokens · Effective <time title={formatDateTitle(data.current.effectiveAt)}>{formatDate(data.current.effectiveAt)}</time></p> : <p>Using the server default: {data.defaultIdrPerMillionTokens == null ? 'Not set' : `${formatIdr(data.defaultIdrPerMillionTokens)} per 1M tokens`}</p>)}
+    {data && tiers.map(item => <p key={item}>{tierLabel(item)}: {data.tiers[item].current ? `${formatIdr(data.tiers[item].current!.idrPerMillionTokens)} per 1M tokens` : data.defaultIdrPerMillionTokens != null ? `${formatIdr(data.defaultIdrPerMillionTokens)} per 1M tokens (server default)` : 'Not set'}</p>)}
     <form onSubmit={save} className="max-w-md space-y-4" aria-busy={pending}>
+      <div className="space-y-1"><Label htmlFor="rate-tier">Tier</Label><Select value={tier} onValueChange={value => setTier(value as Tier)}><SelectTrigger id="rate-tier"><SelectValue /></SelectTrigger><SelectContent>{tiers.map(item => <SelectItem key={item} value={item}>{tierLabel(item)}</SelectItem>)}</SelectContent></Select></div>
       <Field label="Rp per 1M tokens" type="number" inputMode="numeric" min={1} step={1} required value={value} onChange={event => setValue(event.target.value)} />
       {valid && <p>Rp 50,000 buys {(50000n * 1000000n / BigInt(number)).toLocaleString('en-US')} tokens</p>}
       <Button type="submit" disabled={pending || !valid}>{pending ? 'Saving…' : 'Save rate'}</Button>
     </form>
     <p aria-live="polite" className={message ? '' : 'sr-only'}>{message}</p>
-    {data && data.history.length > 0 && <DataTable columns={rateColumns} rows={data.history} getRowKey={rate => rate.version} rowProps={rate => ({ 'data-testid': `rate-${rate.version}` })} />}
+    {data && tiers.some(item => data.tiers[item].history.length > 0) && <DataTable columns={rateColumns} rows={tiers.flatMap(item => data.tiers[item].history.map(rate => ({ ...rate, tier: item })))} getRowKey={rate => rate.version} rowProps={rate => ({ 'data-testid': `rate-${rate.version}` })} />}
   </Card>;
 }
 
 export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
-  const { models, loading: modelsLoading } = useAccount(boundary);
+  const { account, models, loading: modelsLoading } = useAccount(boundary);
   const [model, setModel] = useState('');
   const [selectOpen, setSelectOpen] = useState(false);
   const [prices, setPrices] = useState<Price[]>([]);
@@ -155,7 +158,7 @@ export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
             <Label htmlFor="pricing-model">Model</Label>
             <Select value={model} onValueChange={setModel} open={selectOpen && !checking} onOpenChange={setSelectOpen} disabled={models.length === 0}>
               <SelectTrigger id="pricing-model"><SelectValue /></SelectTrigger>
-              <SelectContent>{models.map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+              <SelectContent>{models.map(item => <SelectItem key={item} value={item}>{item} · {tierLabel(account?.models.find(model => model.id === item)?.tier ?? 'regular')}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <Field label="Multiplier" value={multiplier} onChange={event => setMultiplier(event.target.value)} required inputMode="decimal" placeholder="e.g. 1.000000" />
@@ -165,7 +168,7 @@ export function OwnerPricing({ boundary, checking, error }: VerifiedPortal) {
       <Card className="space-y-2 p-5"><h2 className="text-xl font-bold">Current price</h2>{current ? <p>{current.multiplier} · Effective <time title={formatDateTitle(current.effectiveAt)}>{formatDate(current.effectiveAt)}</time></p> : <p>No current price available.</p>}</Card>
       <section className="space-y-4" aria-busy={loading}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-bold">Price versions</h2><Button variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh versions'}</Button></div>
-        {prices.length > 0 ? <DataTable columns={columns} rows={sorted} getRowKey={price => price.version} rowProps={price => ({ 'data-testid': `price-${price.version}` })} /> : <p>{loading ? 'Loading price versions…' : 'No price versions are available for this owner session.'}</p>}
+        {prices.length > 0 ? <DataTable columns={[...columns.slice(0, 2), { key: 'tier', header: 'Tier', cell: price => { const tier = account?.models.find(model => model.id === price.model)?.tier; return tier ? tierLabel(tier) : 'Unavailable'; } }, ...columns.slice(2)]} rows={sorted} getRowKey={price => price.version} rowProps={price => ({ 'data-testid': `price-${price.version}` })} /> : <p>{loading ? 'Loading price versions…' : 'No price versions are available for this owner session.'}</p>}
       </section>
     </div>
   </main>;

@@ -19,13 +19,13 @@ for (const scenario of ['models', 'empty', 'forbidden'] as const) {
     await page.goto('/owner/pricing');
     if (scenario === 'models') {
       const select = page.getByRole('combobox', { name: 'Model' });
-      await expect(select).toHaveText('model-a');
+      await expect(select).toHaveText('model-a · Regular');
       await select.click();
       const listbox = page.getByRole('listbox');
       const bounds = await listbox.boundingBox();
       expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 375).toBe(true);
-      await page.getByRole('option', { name: 'model-b' }).click();
-      await expect(select).toHaveText('model-b');
+      await page.getByRole('option', { name: 'model-b · Regular' }).click();
+      await expect(select).toHaveText('model-b · Regular');
       await page.getByLabel('Multiplier').fill('2.5');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(() => posted).toEqual({ model: 'model-b', multiplier: '2.5' });
@@ -89,19 +89,21 @@ test('owner sees and saves the top-up rate with a single flight', async ({ page 
         await gate;
         return route.fulfill({ json: rate });
       }
-      return route.fulfill({ json: { current: rate, history: [rate], defaultIdrPerMillionTokens: null } });
+      return route.fulfill({ json: { tiers: { regular: { current: rate, history: [rate] }, premium: { current: null, history: [] }, unrestricted: { current: null, history: [] } }, current: rate, history: [rate], defaultIdrPerMillionTokens: null } });
     }
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/pricing');
-  await expect(page.getByText(/Rp 15,000 per 1M tokens · Effective/)).toBeVisible();
+  await expect(page.getByText(/Regular: Rp 15,000 per 1M tokens/)).toBeVisible();
   await expect(page.getByTestId('rate-1').filter({ visible: true })).toContainText('owner-1');
+  await page.getByLabel('Tier', { exact: true }).click();
+  await page.getByRole('option', { name: 'Premium' }).click();
   await page.getByLabel('Rp per 1M tokens').fill('15000');
   await expect(page.getByText('Rp 50,000 buys 3,333,333 tokens')).toBeVisible();
   await page.getByRole('button', { name: 'Save rate' }).click();
   await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   expect(posts).toBe(1);
-  expect(body).toEqual({ tier: 'regular', idrPerMillionTokens: 15000 });
+  expect(body).toEqual({ tier: 'premium', idrPerMillionTokens: 15000 });
   release();
   await expect(page.getByText('Rate saved.')).toBeVisible();
 });
@@ -112,11 +114,13 @@ test('rate save reports a forbidden response', async ({ page }) => {
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
     if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: [{ id: 'model', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
-    if (path === '/api/owner/topup-rate' && route.request().method() === 'GET') return route.fulfill({ json: { current: null, history: [], defaultIdrPerMillionTokens: 15000 } });
+    if (path === '/api/owner/topup-rate' && route.request().method() === 'GET') return route.fulfill({ json: { tiers: { regular: { current: null, history: [] }, premium: { current: null, history: [] }, unrestricted: { current: null, history: [] } }, current: null, history: [], defaultIdrPerMillionTokens: 15000 } });
     return route.fulfill({ status: 403 });
   });
   await page.goto('/owner/pricing');
-  await expect(page.getByText('Using the server default: Rp 15,000 per 1M tokens')).toBeVisible();
+  await expect(page.getByText('Regular: Rp 15,000 per 1M tokens (server default)')).toBeVisible();
+  await expect(page.getByText('Premium: Rp 15,000 per 1M tokens (server default)')).toBeVisible();
+  await expect(page.getByText('Unrestricted: Rp 15,000 per 1M tokens (server default)')).toBeVisible();
   await page.getByLabel('Rp per 1M tokens').fill('15000');
   await page.getByRole('button', { name: 'Save rate' }).click();
   await expect(page.getByText('Could not save the rate. Check the value and owner session.')).toBeVisible();

@@ -220,6 +220,7 @@ test('authenticated history isolates accounts and links known charges while pres
     assert.equal(charged.inputTokens, 3); assert.equal(charged.outputTokens, 2);
     assert.equal(charged.multiplier, '1'); assert.ok(charged.createdAt); assert.ok(charged.ledgerEntryId);
     const ledger = await db.query('SELECT reservation_id, amount FROM billing_ledger WHERE id=$1', [charged.ledgerEntryId]);
+    assert.equal(charged.tier, 'regular');
     assert.equal(ledger.rows[0].reservation_id, 'a1'); assert.notEqual(charged.creditsDeducted, '0');
     const released = items.find(x => x.requestId === 'a2');
     assert.equal(released.status, 'interrupted'); assert.equal(released.inputTokens, null); assert.equal(released.outputTokens, null);

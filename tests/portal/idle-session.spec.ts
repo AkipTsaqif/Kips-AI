@@ -23,9 +23,9 @@ test('session expiry clears private data without focus and ignores late response
     }
     if (path === '/api/balance') {
       await lateBalance;
-      return route.fulfill({ json: { availableCredits: '123' } });
+      return route.fulfill({ json: { balances: { regular: '123', premium: '0', unrestricted: '0' }, availableCredits: '123' } });
     }
-    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 1, maxAmountIdr: 10 } });
     if (path === '/api/payments/orders' || path === '/api/history/calls') return route.fulfill({ json: { items: [], nextCursor: null } });
     return route.fulfill({ status: 404 });
   });
@@ -59,8 +59,8 @@ test('session expiry ignores a late balance response while Overview remains moun
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: ++requests === 1 ? { user: { id: 'alice', email: 'alice@example.test' }, session: { expiresAt: '2025-01-01T00:00:05Z' } } : null });
-    if (path === '/api/balance') { balanceRequested = true; await gate; return route.fulfill({ json: { availableCredits: '123' } }); }
-    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+    if (path === '/api/balance') { balanceRequested = true; await gate; return route.fulfill({ json: { balances: { regular: '123', premium: '0', unrestricted: '0' }, availableCredits: '123' } }); }
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 1, maxAmountIdr: 10 } });
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
   await page.goto('/'); await expect.poll(() => balanceRequested).toBe(true);
@@ -68,7 +68,7 @@ test('session expiry ignores a late balance response while Overview remains moun
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   const response = page.waitForResponse(r => r.url().endsWith('/api/balance'));
   release(); await (await response).finished();
-  await expect(page.getByText('Available tokens: 123')).toHaveCount(0);
+  await expect(page.getByText('Regular tokens: 123')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 });
 

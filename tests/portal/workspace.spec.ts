@@ -37,7 +37,7 @@ test('switching back to the same account preserves an unfinished top-up without 
   await page.route('**/api/**',r=>{
     const path=new URL(r.request().url()).pathname;
     if(path==='/api/auth/get-session'){sessionChecks++;return r.fulfill({json:{user:{id:'a',email:'a@example.test'},session:{expiresAt:'2099-01-01T00:00:00Z'}}});}
-    if(path==='/api/balance'){balanceReads++;return r.fulfill({json:{availableCredits:'12'}});}
+    if(path==='/api/balance'){balanceReads++;return r.fulfill({json:{balances: { regular: '12', premium: '0', unrestricted: '0' }, availableCredits: '12'}});}
     if(path==='/api/payments/options')return r.fulfill({json:{minAmountIdr:1,maxAmountIdr:10000,presetAmountsIdr:[500]}});
     return r.fulfill({json:path==='/api/keys'?[]:{items:[],nextCursor:null}});
   });
@@ -70,8 +70,8 @@ for (const status of [200, 500]) {
       if (path === '/api/auth/get-session') return route.fulfill({json:{user:{id:'a',email:'a@example.test'},session:{expiresAt:'2099-01-01T00:00:00Z'}}});
       if (path === '/api/account') return route.fulfill({status,json:{id:'a',email:'a@example.test',isOwner:false,models:[]}});
       if (path === '/api/keys') return route.fulfill({json:[]});
-      if (path === '/api/balance') return route.fulfill({json:{availableCredits:'0'}});
-      if (path === '/api/payments/options') return route.fulfill({json:{presetAmountsIdr:[],minAmountIdr:1,maxAmountIdr:10}});
+      if (path === '/api/balance') return route.fulfill({json:{balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0'}});
+      if (path === '/api/payments/options') return route.fulfill({json:{presetAmountsIdr:[], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null },minAmountIdr:1,maxAmountIdr:10}});
       return route.fulfill({json:{items:[],nextCursor:null}});
     });
     await page.goto('/');
@@ -87,8 +87,8 @@ test('mobile navigation opens once and closes after navigation', async ({page}) 
     if (path === '/api/auth/get-session') return route.fulfill({json:{user:{id:'a',email:'a@example.test'},session:{expiresAt:'2099-01-01T00:00:00Z'}}});
     if (path === '/api/account') return route.fulfill({json:{id:'a',email:'a@example.test',isOwner:false,models:[]}});
     if (path === '/api/keys') return route.fulfill({json:[]});
-    if (path === '/api/balance') return route.fulfill({json:{availableCredits:'0'}});
-    if (path === '/api/payments/options') return route.fulfill({json:{presetAmountsIdr:[],minAmountIdr:1,maxAmountIdr:10}});
+    if (path === '/api/balance') return route.fulfill({json:{balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0'}});
+    if (path === '/api/payments/options') return route.fulfill({json:{presetAmountsIdr:[], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null },minAmountIdr:1,maxAmountIdr:10}});
     return route.fulfill({json:{items:[],nextCursor:null}});
   });
   await page.goto('/');
@@ -116,8 +116,8 @@ test('pending same-account revalidation conceals and blocks private sidebar', as
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') { if (++checks > 1) await gate; return route.fulfill({ json: { user: { id: 'a', email: 'a@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } }); }
     if (path === '/api/keys') return route.fulfill({ json: [] });
-    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
-    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+    if (path === '/api/balance') return route.fulfill({ json: { balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 1, maxAmountIdr: 10 } });
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
   await page.goto('/');
@@ -145,8 +145,8 @@ for (const action of ['link-social', 'sign-out'] as const) {
       if (path === '/api/auth/get-session') { checks++; return route.fulfill({ json: { user: { id: user, email: `${user}@example.test` }, session: { expiresAt: '2099-01-01T00:00:00Z' } } }); }
       if (path === `/api/auth/${action}`) { requests++; await gate; return action === 'link-social' ? route.fulfill({ json: { url: '/stale-redirect' } }) : route.fulfill({ status: 500, json: {} }); }
       if (path === '/api/keys') return route.fulfill({ json: [] });
-      if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
-      if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+      if (path === '/api/balance') return route.fulfill({ json: { balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0' } });
+      if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 1, maxAmountIdr: 10 } });
       return route.fulfill({ json: { items: [], nextCursor: null } });
     });
     await page.goto('/');
@@ -169,20 +169,20 @@ test('overview shows balance, recent calls and navigates without a new document'
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') { checks++; return route.fulfill({ json: { user: { id: 'a', email: 'a@test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } }); }
-    if (path === '/api/balance') { reads++; return route.fulfill({ json: { availableCredits: '123456.5' } }); }
+    if (path === '/api/balance') { reads++; return route.fulfill({ json: { balances: { regular: '123456.5', premium: '0', unrestricted: '0' }, availableCredits: '123456.5' } }); }
     if (path.includes('calls')) return route.fulfill({ json: { items: Array.from({ length: 7 }, (_, i) => ({ requestId: `r${i}`, createdAt: '2025-01-01T00:00:00Z', model: 'test', status: 'completed', creditsDeducted: i === 0 ? null : '5' })), nextCursor: null } });
     return route.fulfill({ json: path === '/api/keys' ? [] : { items: [], nextCursor: null } });
   });
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto('/');
-  await expect(page.getByText('Available tokens: 123,456.5')).toBeVisible();
+  await expect(page.getByText('Regular tokens: 123,456.5')).toBeVisible();
   await expect(page.getByTestId('recent-call-r0').filter({ visible: true })).toContainText('Unavailable');
   await expect(page.getByTestId('recent-call-r5')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const before = checks, balanceReads = reads;
   await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => checks).toBeGreaterThan(before);
-  await expect(page.getByText('Available tokens: 123,456.5')).toBeVisible();
+  await expect(page.getByText('Regular tokens: 123,456.5')).toBeVisible();
   expect(reads).toBe(balanceReads);
   await page.getByRole('link', { name: 'Top up', exact: true }).filter({ visible: true }).last().click();
   await expect(page).toHaveURL(/\/top-up$/);
@@ -195,10 +195,10 @@ for (const [status, offset, visible] of [['pending', 60000, true], ['pending', -
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'a', email: 'a@test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
       if (path.includes('orders')) return route.fulfill({ json: { items: [{ id: 'o', status, amountIdr: 50000, expiresAt: new Date(Date.now() + offset).toISOString() }], nextCursor: null } });
-      return route.fulfill({ json: path === '/api/balance' ? { availableCredits: '1' } : { items: [], nextCursor: null } });
+      return route.fulfill({ json: path === '/api/balance' ? { balances: { regular: '1', premium: '0', unrestricted: '0' }, availableCredits: '1' } : { items: [], nextCursor: null } });
     });
     await page.goto('/');
-    await expect(page.getByText('Available tokens: 1')).toBeVisible();
+    await expect(page.getByText('Regular tokens: 1')).toBeVisible();
     if (visible) await expect(page.getByRole('link', { name: 'Continue payment' })).toBeVisible();
     else await expect(page.getByRole('link', { name: 'Continue payment' })).toHaveCount(0);
   });
@@ -214,8 +214,8 @@ test('overview discards a late balance after account switch', async ({ page }) =
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: account, email: `${account}@test` }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
     if (path === '/api/balance') {
-      if (account === 'a') { firstRead(); await pending; return route.fulfill({ json: { availableCredits: '999' } }).catch(() => {}); }
-      return route.fulfill({ json: { availableCredits: '12' } });
+      if (account === 'a') { firstRead(); await pending; return route.fulfill({ json: { balances: { regular: '999', premium: '0', unrestricted: '0' }, availableCredits: '999' } }).catch(() => {}); }
+      return route.fulfill({ json: { balances: { regular: '12', premium: '0', unrestricted: '0' }, availableCredits: '12' } });
     }
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
@@ -223,10 +223,10 @@ test('overview discards a late balance after account switch', async ({ page }) =
   await firstStarted;
   account = 'b';
   await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('Available tokens: 12')).toBeVisible();
+  await expect(page.getByText('Regular tokens: 12')).toBeVisible();
   release();
-  await expect(page.getByText('Available tokens: 999')).toHaveCount(0);
-  await expect(page.getByText('Available tokens: 12')).toBeVisible();
+  await expect(page.getByText('Regular tokens: 999')).toHaveCount(0);
+  await expect(page.getByText('Regular tokens: 12')).toBeVisible();
 });
 
 test('dark overview feedback has dark backgrounds and readable status text', async ({ page }) => {
@@ -236,7 +236,7 @@ test('dark overview feedback has dark backgrounds and readable status text', asy
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'a', email: 'a@test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
     if (path.includes('orders')) return route.fulfill({ json: { items: [{ id: 'o', status: 'pending', amountIdr: 50000, expiresAt: '2099-01-01T00:00:00Z' }] } });
     if (path.includes('calls')) return route.fulfill({ json: { items: [{ requestId: 'r', createdAt: '2025-01-01T00:00:00Z', model: 'test', status: 'completed', creditsDeducted: '5' }] } });
-    return route.fulfill({ json: path === '/api/balance' ? { availableCredits: '1' } : { items: [] } });
+    return route.fulfill({ json: path === '/api/balance' ? { balances: { regular: '1', premium: '0', unrestricted: '0' }, availableCredits: '1' } : { items: [] } });
   });
   await page.goto('/');
   const notice = page.locator('[data-slot="notice"]').filter({ hasText: 'payment waiting' });

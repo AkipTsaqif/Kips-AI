@@ -9,8 +9,8 @@ test("customer pays the unique amount, taps I've paid, and stays pending until o
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'customer', email: 'customer@example.test' } } });
     if (path === '/api/keys') return route.fulfill({ json: [] });
-    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
-    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [10000], minAmountIdr: 10000, maxAmountIdr: 10000 } });
+    if (path === '/api/balance') return route.fulfill({ json: { balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [10000], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 10000, maxAmountIdr: 10000 } });
     if (path === '/api/payments/contact') return route.fulfill({ json: { whatsappNumber: '6281234567890' } });
     if (path === '/api/payments/quote') return route.fulfill({ json: { quoteId: 'quote-1', amountIdr: 10000, credits: '5', expiresAt: '2099-01-01T00:00:00Z' } });
     if (path === '/api/payments/orders' && request.method() === 'POST') return route.fulfill({ json: order() });
@@ -32,7 +32,7 @@ test("customer pays the unique amount, taps I've paid, and stays pending until o
   await page.getByRole('button', { name: "I've paid" }).click();
   await expect.poll(() => claimBody).toEqual({});
   await expect(page.getByText(/^Thanks! We will add the tokens after we see your payment/)).toBeVisible();
-  await expect(page.getByText('Available tokens: 0')).toBeVisible();
+  await expect(page.getByText('Regular tokens: 0')).toBeVisible();
   const whatsapp = page.getByRole('link', { name: 'Confirm via WhatsApp' });
   const href = await whatsapp.getAttribute('href');
   expect(href).toMatch(/^https:\/\/wa\.me\/6281234567890\?text=/);
@@ -46,8 +46,8 @@ test('without an owner WhatsApp number there is no WhatsApp button', async ({ pa
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: { session: { expiresAt: '2099-01-01T00:00:00Z' }, user: { id: 'customer', email: 'customer@example.test' } } });
-    if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
-    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10000 } });
+    if (path === '/api/balance') return route.fulfill({ json: { balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0' } });
+    if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 1, maxAmountIdr: 10000 } });
     if (path === '/api/payments/contact') return route.fulfill({ json: { whatsappNumber: null } });
     if (path === '/api/payments/orders') return route.fulfill({ json: { items: [order], nextCursor: null } });
     if (path === '/api/payments/orders/manual-2') return route.fulfill({ json: order });

@@ -1,4 +1,4 @@
-import { api, type Call } from '../api.js';
+import { api, tierLabel, type Call } from '../api.js';
 import { formatDate, formatDateTitle, formatInteger } from '../format.js';
 import { usePaged } from '../hooks/usePaged.js';
 import type { VerifiedPortal } from '../usePortalSession.js';
@@ -16,6 +16,7 @@ const unavailable = (value: string | number | null) => value === null ? 'Unavail
 const columns: DataTableColumn<Call>[] = [
   { key: 'time', header: 'Time', mobileHeader: true, cell: call => <time title={formatDateTitle(call.createdAt)}>{formatDate(call.createdAt)}</time> },
   { key: 'model', header: 'Model', cell: call => call.model },
+  { key: 'tier', header: 'Tier', cell: call => call.tier ? tierLabel(call.tier) : 'Unavailable' },
   { key: 'status', header: 'Status', mobileHeader: true, cell: call => <StatusBadge status={call.status} /> },
   { key: 'input', header: 'Input tokens', align: 'right', cell: call => call.inputTokens === null ? 'Unavailable' : formatInteger(call.inputTokens) },
   { key: 'output', header: 'Output tokens', align: 'right', cell: call => call.outputTokens === null ? 'Unavailable' : formatInteger(call.outputTokens) },

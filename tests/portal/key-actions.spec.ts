@@ -6,8 +6,8 @@ const key = (id: string, revokedAt: string | null = null) => ({ id, created_at: 
 
 async function fulfillPortalShell(route: Route) {
   const path = new URL(route.request().url()).pathname;
-  if (path === '/api/balance') return route.fulfill({ json: { availableCredits: '0' } });
-  if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], minAmountIdr: 1, maxAmountIdr: 10 } });
+  if (path === '/api/balance') return route.fulfill({ json: { balances: { regular: '0', premium: '0', unrestricted: '0' }, availableCredits: '0' } });
+  if (path === '/api/payments/options') return route.fulfill({ json: { presetAmountsIdr: [], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, minAmountIdr: 1, maxAmountIdr: 10 } });
   if (path === '/api/payments/orders' || path === '/api/history/calls') return route.fulfill({ json: { items: [], nextCursor: null } });
   return route.fulfill({ status: 404 });
 }

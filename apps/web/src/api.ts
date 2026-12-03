@@ -5,10 +5,12 @@ export type Tier = 'regular' | 'premium' | 'unrestricted';
 export type UpstreamConnection = { tier: Tier; baseURL: string; apiKeyLast4: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number; models: string[]; modelsRefreshedAt: string | null; lastError: string | null; lastCheckedAt: string | null; updatedAt: string };
 export type UpstreamOverview = { available: boolean; envOverride: boolean; customerTier: Tier; duplicates: string[]; tiers: { tier: Tier; connection: UpstreamConnection | null }[] };
 export type UpstreamInput = { baseURL: string; apiKey?: string; allowInsecureHttp: boolean; inputBound: number; outputBound: number };
-export type TopupRate = { version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
+export const tiers: Tier[] = ['regular', 'premium', 'unrestricted'];
+export const tierLabel = (tier: Tier) => tier[0].toUpperCase() + tier.slice(1);
+export type TopupRate = { tier: Tier; version: string; idrPerMillionTokens: number; ownerAccountId: string; effectiveAt: string };
 export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
 export type Key = { id: string; created_at: string; revoked_at: string | null };
-export type Call = { requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
+export type Call = { tier: Tier; requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
 export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired';
 export type Order = { tier?: Tier; id: string; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
 export type Page<T> = { items: T[]; nextCursor: string | null };
@@ -77,7 +79,7 @@ export const api = {
   merchantQris: () => request<{ current: (MerchantQrisEntry & { payload: string }) | null; history: MerchantQrisEntry[]; usingDemo: boolean }>('/api/owner/merchant-qris'),
   setMerchantQris: (payload: string) => request<{ version: string; merchantName: string; effectiveAt: string }>('/api/owner/merchant-qris', 'POST', { payload }),
   topupRate: () => request<{ tiers: Record<Tier, { current: TopupRate | null; history: TopupRate[] }>; current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),
-  setTopupRate: (idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { tier: 'regular', idrPerMillionTokens }),
+  setTopupRate: (tier: Tier, idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { tier, idrPerMillionTokens }),
   linkGoogle: () => request<{ url: string }>('/api/auth/link-social', 'POST', { provider: 'google', callbackURL: location.origin }),
   session: () => request<Session>('/api/auth/get-session'),
   auth: <T = unknown>(action: string, body: object) => request<T>(`/api/auth/${action}`, 'POST', body),
