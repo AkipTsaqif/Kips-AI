@@ -26,6 +26,11 @@ function filters(query: Filters, userId: string) {
   }
   return { values, where: clauses.join(' AND ') };
 }
+export function escapeCsvCell(value: unknown, numeric = false): string {
+  let text = String(value ?? '');
+  if (!numeric && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
 export function registerStats(app: FastifyInstance, ctx: AppContext) {
   const preHandler = [ctx.requireReadOrigin, ctx.requireVerifiedSession];
   app.get<{ Querystring: { range?: string; tz?: string } }>('/api/stats/activity', { preHandler }, async (request, reply) => {
@@ -71,8 +76,8 @@ export function registerStats(app: FastifyInstance, ctx: AppContext) {
     try {
       const rows = await fetchRows(request.query, (await ctx.session(request))!.user.id, 50000);
       const keys = ['id','generationId','createdAt','model','tier','endpoint','source','keyId','keyName','status','inputTokens','outputTokens','cachedTokens','reasoningTokens','multiplier','tokensCharged','overage','estimated','streamed','cancelled','finishReason','nativeFinishReason','errorCode','latencyMs','ttftMs','tokensPerSecond'] as const;
-      const escape = (v: unknown) => { const s = String(v ?? ''); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-      function* lines() { yield keys.join(',') + '\r\n'; for (const row of rows) { const mapped = item(row); yield keys.map(k => escape(mapped[k])).join(',') + '\r\n'; } }
+      const numericKeys = new Set<string>(['inputTokens','outputTokens','cachedTokens','reasoningTokens','multiplier','tokensCharged','overage','latencyMs','ttftMs','tokensPerSecond']);
+      function* lines() { yield keys.join(',') + '\r\n'; for (const row of rows) { const mapped = item(row); yield keys.map(k => escapeCsvCell(mapped[k], numericKeys.has(k))).join(',') + '\r\n'; } }
       return reply.header('content-disposition', `attachment; filename="kips-requests-${new Date().toISOString().slice(0,10)}.csv"`).type('text/csv; charset=utf-8').send(Readable.from(lines()));
     } catch (error) { if (error instanceof Error && error.message.startsWith('Invalid ')) return reply.code(400).send({ error: error.message }); throw error; }
   });
