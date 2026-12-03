@@ -113,6 +113,12 @@ test('production server serves the portal, gates Google and resolves the owner l
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(account?.isOwner, true);
+    assert.equal((await get('/api/owner/alerts', ownerCookie)).status, 200);
+    assert.equal((await get('/api/owner/alerts', customerCookie)).status, 403);
+    assert.equal((await get('/api/owner/alerts')).status, 401);
+    const noOrigin = await fetch(root + '/api/owner/alerts/ack-all', { method: 'POST', headers: { cookie: ownerCookie, 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(noOrigin.status, 403);
+    assert.equal((await post('/api/owner/alerts/ack-all', {}, ownerCookie)).status, 200);
 
     const quote = await post('/api/payments/quote', { amountIdr: 20000, tier: 'regular' }, customerCookie);
     assert.equal(quote.status, 200);
