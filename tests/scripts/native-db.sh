@@ -29,11 +29,28 @@ started=1
 "$bin/pg_ctl" -D "$data" -l "$root/postgres.log" -o "-h 127.0.0.1 -p $port" -w -t 30 start >/dev/null
 status=0
 n=0
+# Hard limits so a stuck suite can never hang a run (an agent once waited 1 h on a
+# test file that left an open handle). --test-force-exit ends the run when tests
+# finish even if handles remain; the watchdog stops only the node process this
+# script started (retained PID), never anything found by name or port.
+file_timeout="${KIPS_TEST_FILE_TIMEOUT:-300}"
 for file in "$@"; do
   n=$((n + 1))
   db="suite_$n"
   PGPASSWORD="$pass" "$bin/createdb" -h 127.0.0.1 -p "$port" -U "$user" "$db"
   echo "== $file"
-  TEST_DATABASE_URL="postgres://$user:$pass@127.0.0.1:$port/$db" node --import tsx --test --test-timeout=60000 "$file" || status=1
+  TEST_DATABASE_URL="postgres://$user:$pass@127.0.0.1:$port/$db" node --import tsx --test --test-timeout=60000 --test-force-exit "$file" &
+  child=$!
+  # The watchdog must not hold this script's stdout/stderr open (a caller piping
+  # into grep would otherwise wait for its sleep), and it stops its own sleep on TERM.
+  ( trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    sleep "$file_timeout" & sleeper=$!
+    wait "$sleeper"
+    if kill -0 "$child" 2>/dev/null; then : > "$root/timeout-$n"; kill "$child" 2>/dev/null; fi ) </dev/null >/dev/null 2>&1 &
+  watchdog=$!
+  if wait "$child"; then :; else status=1; fi
+  kill "$watchdog" 2>/dev/null || :
+  wait "$watchdog" 2>/dev/null || :
+  if [ -f "$root/timeout-$n" ]; then echo "TIMEOUT: $file exceeded ${file_timeout}s; its own test process was stopped" >&2; status=1; fi
 done
 exit "$status"
