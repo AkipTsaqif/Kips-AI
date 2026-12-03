@@ -1,188 +1,214 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { fixtureStream, pieces, usage } from '../../fixture.js';
-import type { OmniRouteMessage, OmniRouteStreamEvent, OmniRouteUsage } from '../../gateway/omniroute.js';
+import { fixtureStream, pieces, usage as fixtureUsage } from '../../fixture.js';
+import { BillingError } from '../../billing/store.js';
+import { attributionId, GatewayError, sendGatewayError, type RequestStats, type UsageReport } from '../../gateway/contracts.js';
+import { estimateChatHold, EstimateError } from '../../gateway/estimate.js';
+import { completionSchema } from '../../gateway/schema/chat.js';
+import { parseSse } from '../../gateway/sse.js';
+import { UpstreamClientError, type UpstreamHeaders, type UpstreamResponse } from '../../gateway/upstream-client.js';
 import type { AppContext, CompletionRequest } from '../../context.js';
 
-export const completionSchema = {
-  body: {
-    type: 'object', additionalProperties: false, required: ['model', 'messages'],
-    properties: {
-      model: { type: 'string', minLength: 1 },
-      messages: { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: false, required: ['role', 'content'], properties: { role: { type: 'string', enum: ['system', 'user', 'assistant'] }, content: { type: 'string' } } } },
-      stream: { type: 'boolean' },
-      stream_options: { type: 'object', additionalProperties: false, properties: { include_usage: { type: 'boolean' } } },
-    },
-  },
-} as const;
+export { completionSchema };
+const fields = new Set(Object.keys(completionSchema.body.properties));
+const record = (value: unknown): Record<string, any> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : undefined;
 
-const upstreamCleanupTimeoutMs = 250;
+export async function rejectUnsupported(request: FastifyRequest, reply: FastifyReply) {
+  const body = record(request.body);
+  if (!body) return;
+  const unknown = Object.keys(body).filter(key => !fields.has(key));
+  if (unknown.length) return sendGatewayError(reply, new GatewayError(400, 'invalid_request_error', `Unsupported parameter: ${unknown.join(', ')}`, 'unsupported_parameter'));
+}
 
-export async function complete(request: FastifyRequest<{ Body: CompletionRequest }>, reply: FastifyReply, accountId: string, source: 'api' | 'playground', ctx: AppContext) {
+function usageReport(value: unknown, headers?: UpstreamHeaders): UsageReport | undefined {
+  const u = record(value);
+  if (!u || !Number.isSafeInteger(u.prompt_tokens) || u.prompt_tokens < 0 || !Number.isSafeInteger(u.completion_tokens) || u.completion_tokens < 0) return;
+  const optional = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0 ? v as number : null;
+  const cost = headers?.upstreamCostUsd;
+  return { promptTokens: u.prompt_tokens, completionTokens: u.completion_tokens, cachedTokens: optional(record(u.prompt_tokens_details)?.cached_tokens), reasoningTokens: optional(record(u.completion_tokens_details)?.reasoning_tokens), estimated: u.estimated === true, upstreamRequestId: headers?.upstreamRequestId, upstreamProvider: headers?.upstreamProvider, upstreamCostUsd: cost && /^\d{1,10}(?:\.\d{1,10})?$/.test(cost) ? cost : null };
+}
+
+function sanitize(message: unknown) {
+  return typeof message === 'string' ? message.replace(/(sk-|kips_|Bearer\s)[^\s"]+/gi, '[redacted]').slice(0, 300) : 'The model provider could not process the request.';
+}
+async function readBytes(upstream: UpstreamResponse, max = 20 * 1024 * 1024) {
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for await (const chunk of upstream.bytes()) {
+    length += chunk.byteLength;
+    if (length > max) throw new GatewayError(502, 'upstream_error', 'Upstream response exceeds the size limit.', 'upstream_error');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+async function responseError(upstream: UpstreamResponse): Promise<GatewayError> {
+  const status = upstream.response.status;
+  let message: unknown;
+  try { message = record(record(JSON.parse(await readBytes(upstream, 1024 * 1024)))?.error)?.message; } catch { /* do not expose non-JSON responses */ }
+  if (status === 401 || status === 403) return new GatewayError(502, 'upstream_auth_error', 'The model provider rejected the request. Try again later.', 'upstream_auth_error');
+  if (status === 408 || status === 504) return new GatewayError(504, 'timeout', 'The model provider timed out.', 'timeout');
+  if (status === 429) {
+    const retry = upstream.response.headers.get('retry-after');
+    return new GatewayError(429, 'rate_limit_error', 'The model provider is rate limited.', 'rate_limit_exceeded', undefined, retry && /^\d+$/.test(retry) ? Number(retry) : undefined);
+  }
+  if ([400, 404, 413, 422].includes(status)) return new GatewayError(status, 'invalid_request_error', sanitize(message), status === 404 ? 'model_not_found' : 'upstream_error');
+  return new GatewayError(502, 'upstream_error', 'The model provider could not process the request.', 'upstream_error');
+}
+function asGatewayError(error: unknown) {
+  if (error instanceof GatewayError) return error;
+  if (error instanceof UpstreamClientError && error.kind === 'timeout') return new GatewayError(504, 'timeout', 'The model provider timed out.', 'timeout');
+  return new GatewayError(502, 'upstream_error', 'The model provider could not process the request.', 'upstream_error');
+}
+
+export async function complete(request: FastifyRequest<{ Body: CompletionRequest }>, reply: FastifyReply, accountId: string, source: 'api' | 'playground', ctx: AppContext, apiKeyId?: string) {
   const { model, stream, stream_options } = request.body;
   const route = (await ctx.modelRoute()).get(model);
-  if (!route) {
-    return reply.code(404).send({ error: { message: 'Model not found', type: 'invalid_request_error', code: 'model_not_found' } });
-  }
-  const omniAdapter = route.adapter;
-  const { inputBound, outputBound } = route;
-  if (stream_options && !stream) {
-    return reply.code(400).send({ error: { message: 'stream_options requires streaming', type: 'invalid_request_error' } });
-  }
-  // This bound and constant usage apply only to the deterministic local fixture.
-  // Bound the request shape rather than claiming a production tokenizer bound.
-  if (!omniAdapter && (request.body.messages.length > 16 || request.body.messages.some(message => Buffer.byteLength(message.content, 'utf8') > 4096))) {
-    return reply.code(400).send({ error: { message: 'Fixture input exceeds bound', type: 'invalid_request_error' } });
-  }
-  if (!ctx.fenceAlive()) return reply.code(503).send({ error: { message: 'Gateway unavailable', type: 'server_error' } });
-  const admission = ctx.limiter.admit(accountId);
-  if (!admission.accepted) return reply.header('Retry-After', admission.retryAfter).code(429).send({ error: { message: 'Gateway limit exceeded', type: 'rate_limit_error', code: admission.code } });
-  const reservationId = randomUUID();
-  let disconnected = reply.raw.destroyed;
-  const controller = new AbortController();
-  ctx.activeControllers.add(controller);
-  const onClose = () => { disconnected = true; controller.abort(); };
-  reply.raw.once('close', onClose);
+  if (!route) return sendGatewayError(reply, new GatewayError(404, 'invalid_request_error', 'Model not found', 'model_not_found'));
+  if (stream_options && !stream) return sendGatewayError(reply, new GatewayError(400, 'invalid_request_error', 'stream_options requires streaming'));
+  let estimate;
   try {
-    await ctx.billing.reserve({ id: reservationId, accountId, model, inputBound, outputBound, tier: route.tier, source });
+    // The deterministic fixture predates token estimation and has artificial 3/2 bounds.
+    // It retains its tiny fixed hold; real upstreams always use the estimator.
+    estimate = route.upstreamClient ? estimateChatHold(request.body, { inputBound: Number(route.inputBound), outputBound: Number(route.outputBound), defaultOutputHold: route.defaultOutputHold ?? 1024 }) : { promptTokens: Number(route.inputBound), outputTokens: Number(route.outputBound) };
   } catch (error) {
-    reply.raw.off('close', onClose);
-    admission.release(); ctx.activeControllers.delete(controller);
-    if (error instanceof Error && error.message === 'Charge overflow') return reply.code(503).send({ error: { message: 'Model price is not representable', type: 'model_unavailable' } });
-    if (error instanceof Error && error.message === 'Insufficient balance') return reply.code(402).send({ error: { message: 'Insufficient balance', type: 'insufficient_balance', code: 'insufficient_balance' } });
-    if (error instanceof Error && error.message === 'Price not found') return reply.code(503).send({ error: { message: 'Model has no price', type: 'model_unavailable' } });
+    if (error instanceof EstimateError) return sendGatewayError(reply, new GatewayError(400, 'invalid_request_error', error.message, error.code, error.metadata));
     throw error;
   }
-  if (disconnected || reply.raw.destroyed || controller.signal.aborted || !ctx.fenceAlive()) {
-    if (ctx.fenceAlive()) await ctx.billing.release(reservationId, accountId);
-    admission.release(); ctx.activeControllers.delete(controller);
-    reply.raw.off('close', onClose);
-    return reply;
-  }
-  const base = { id: omniAdapter ? `chatcmpl-kips-${reservationId}` : 'chatcmpl-fixture', created: 0, model };
-  const validatedFixtureUsage = () => {
-    const final = ctx.options.finalUsage ? ctx.options.finalUsage() : usage;
-    if (!final || !Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(inputBound) || final.completion_tokens > Number(outputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid fixture usage');
-    return final;
+  if (!ctx.fenceAlive()) return sendGatewayError(reply, new GatewayError(503, 'server_error', 'Gateway unavailable'));
+  const admission = ctx.limiter.admit(accountId);
+  if (!admission.accepted) return sendGatewayError(reply, new GatewayError(429, 'rate_limit_error', 'Gateway limit exceeded', admission.code, undefined, admission.retryAfter));
+  const reservationId = randomUUID(), id = `gen-${reservationId}`, started = Date.now();
+  const controller = new AbortController();
+  ctx.activeControllers.add(controller);
+  let disconnected = reply.raw.destroyed;
+  const onClose = () => { if (!reply.raw.writableEnded) { disconnected = true; controller.abort(); } };
+  reply.raw.once('close', onClose);
+  let reserved = false, terminal = false;
+  let upstream: UpstreamResponse | undefined;
+  let ttft: number | undefined, finishReason: string | undefined, nativeFinishReason: string | undefined;
+  const stats = (errorCode?: string): RequestStats => ({ latencyMs: Date.now() - started, ttftMs: ttft, streamed: !!stream, cancelled: disconnected, finishReason, nativeFinishReason, errorCode });
+  const release = async (code: string) => {
+    if (reserved && !terminal && ctx.fenceAlive()) {
+      await ctx.billing.releaseCall(reservationId, accountId, disconnected ? 'interrupted' : 'failed', stats(code));
+      terminal = true;
+    }
   };
-  const validatedOmniUsage = (final: OmniRouteUsage) => {
-    if (!Number.isSafeInteger(final.prompt_tokens) || !Number.isSafeInteger(final.completion_tokens) || !Number.isSafeInteger(final.total_tokens) || final.prompt_tokens < 0 || final.completion_tokens < 0 || final.prompt_tokens > Number(inputBound) || final.completion_tokens > Number(outputBound) || final.total_tokens !== final.prompt_tokens + final.completion_tokens) throw new Error('Invalid OmniRoute usage');
-    return final;
-  };
-  if (!stream) {
-    let final: OmniRouteUsage | typeof usage;
-    let content: string;
-    let finishReason: 'stop' | 'length';
-    try {
-      if (omniAdapter) {
-        const result = await omniAdapter.complete({ messages: request.body.messages as OmniRouteMessage[], model }, controller.signal);
-        final = validatedOmniUsage(result.usage);
-        content = result.content;
-        finishReason = result.finishReason;
-      } else {
-        final = validatedFixtureUsage();
-        content = pieces.join('');
-        finishReason = 'stop';
-      }
-      if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('Gateway unavailable');
-      await ctx.billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens), controller.signal);
-    } catch (error) {
-      if (ctx.fenceAlive()) await ctx.billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed');
-      throw error;
-    } finally { admission.release(); ctx.activeControllers.delete(controller); reply.raw.off('close', onClose); }
-    return { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content, refusal: null }, finish_reason: finishReason }], usage: final };
-  }
-
-  reply.hijack();
-  reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
-  const send = (data: unknown) => reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
-  let settled = false;
-  let iterator: AsyncGenerator<string | OmniRouteStreamEvent> | undefined;
   try {
-    const includeUsage = stream_options?.include_usage === true;
-    let first = true;
-    let output = '';
-    let final: OmniRouteUsage | typeof usage | undefined;
-    let finishReason: 'stop' | 'length' = 'stop';
-    if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('Gateway unavailable');
-    iterator = (omniAdapter
-      ? omniAdapter.stream({ messages: request.body.messages as OmniRouteMessage[], model }, controller.signal)
-      : (ctx.options.streamSource ?? fixtureStream)(Number(outputBound), controller.signal)) as AsyncGenerator<string | OmniRouteStreamEvent>;
-    const aborted = new Promise<never>((_, reject) => {
-      if (controller.signal.aborted) reject(new Error('Client disconnected'));
-      else controller.signal.addEventListener('abort', () => reject(new Error('Client disconnected')), { once: true });
-    });
-    let completed = false;
-    while (true) {
-      if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('Gateway unavailable');
-      const next = await Promise.race([iterator.next(), aborted]);
-      if (next.done) break;
-      if (reply.raw.destroyed) throw new Error('Client disconnected');
-      if (omniAdapter) {
-        const event = next.value as OmniRouteStreamEvent;
-        if (event.type === 'complete') {
-          if (completed) throw new Error('Duplicate OmniRoute completion');
-          completed = true;
-          final = validatedOmniUsage(event.usage);
-          finishReason = event.finishReason;
-          continue;
+    try {
+      await ctx.billing.reserveCall({ id: reservationId, accountId, apiKeyId, model, tier: route.tier, endpoint: 'chat', source, holdInput: BigInt(estimate.promptTokens), holdOutput: BigInt(estimate.outputTokens), inputBound: route.inputBound, outputBound: route.outputBound });
+      reserved = true;
+    } catch (error) {
+      if (error instanceof BillingError) return sendGatewayError(reply, new GatewayError(['insufficient_balance', 'negative_balance', 'key_limit_exceeded'].includes(error.code) ? 402 : 503, error.code === 'price_not_found' ? 'model_unavailable' : error.code, error.message, error.code === 'price_not_found' ? 'model_unavailable' : error.code, error.metadata));
+      throw error;
+    }
+    if (disconnected || controller.signal.aborted || !ctx.fenceAlive()) throw new Error('interrupted');
+    const secret = ctx.options.upstreamSecret;
+    const attribution = secret ? attributionId(accountId, secret) : undefined;
+    const body: Record<string, unknown> = { ...request.body };
+    delete body.user;
+    if (attribution) body.user = attribution;
+    for (const key of ['max_tokens', 'max_completion_tokens']) if (typeof body[key] === 'number') body[key] = Math.min(body[key] as number, Number(route.outputBound));
+    if (body.max_tokens === undefined && body.max_completion_tokens === undefined) body.max_tokens = Number(route.outputBound);
+    if (stream) body.stream_options = { ...stream_options, include_usage: true };
+    if (route.upstreamClient) {
+      upstream = await route.upstreamClient.open(body, controller.signal, attribution);
+      if (!upstream.response.ok) throw await responseError(upstream);
+    }
+    reply.header('X-Generation-Id', id);
+    if (!stream) {
+      let result: Record<string, any>;
+      if (upstream) {
+        try { result = record(JSON.parse(await readBytes(upstream))) ?? {}; }
+        catch (error) { if (error instanceof UpstreamClientError || error instanceof GatewayError) throw error; throw new GatewayError(502, 'upstream_error', 'Invalid upstream response.', 'upstream_error'); }
+      } else {
+        result = { id, created: 0, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: pieces.join(''), refusal: null }, finish_reason: 'stop' }], usage: ctx.options.finalUsage ? ctx.options.finalUsage() : fixtureUsage };
+      }
+      const final = usageReport(result.usage, upstream?.headers);
+      if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
+      finishReason = typeof result.choices?.[0]?.finish_reason === 'string' ? result.choices[0].finish_reason : undefined;
+      nativeFinishReason = typeof result.choices?.[0]?.native_finish_reason === 'string' ? result.choices[0].native_finish_reason : undefined;
+      await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
+      terminal = true;
+      return { ...result, id, model };
+    }
+    reply.hijack();
+    reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'x-accel-buffering': 'no', 'x-generation-id': id });
+    const send = (chunk: unknown) => { if (!disconnected && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`); };
+    const keepalive = setInterval(() => { if (!disconnected && !reply.raw.destroyed) reply.raw.write(': keepalive\n\n'); }, 15000);
+    let final: UsageReport | undefined;
+    try {
+      if (upstream) {
+        for await (const event of parseSse(upstream.bytes())) {
+          if (event.data === '[DONE]') break;
+          const chunk = record(JSON.parse(event.data));
+          if (!chunk) throw new Error('Invalid SSE chunk');
+          if (chunk.error) {
+            const err = record(chunk.error);
+            const safeError = { message: sanitize(err?.message), type: typeof err?.type === 'string' ? err.type.slice(0, 80) : 'upstream_error', code: typeof err?.code === 'string' ? err.code.slice(0, 80) : 'upstream_error' };
+            send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: safeError });
+            throw new GatewayError(502, 'upstream_error', safeError.message, 'upstream_error');
+          }
+          if (!Array.isArray(chunk.choices)) throw new Error('Invalid SSE choices');
+          const parsed = usageReport(chunk.usage, upstream.headers);
+          if (parsed) final = parsed;
+          for (const choice of chunk.choices) {
+            if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
+            if (typeof choice?.native_finish_reason === 'string') nativeFinishReason = choice.native_finish_reason;
+            const delta = record(choice?.delta);
+            if (ttft === undefined && delta && (delta.content || delta.tool_calls || delta.reasoning || delta.reasoning_content || delta.function_call)) ttft = Date.now() - started;
+          }
+          if (!chunk.choices.length && (!parsed || !stream_options?.include_usage)) continue;
+          send({ ...chunk, id, model });
         }
-        if (completed) throw new Error('OmniRoute data followed completion');
-        if (event.role !== undefined || event.content !== undefined) {
-          send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(event.role !== undefined ? { role: event.role } : {}), ...(event.content !== undefined ? { content: event.content } : {}) }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
+      } else {
+        let first = true, output = '';
+        for await (const part of (ctx.options.streamSource ?? fixtureStream)(Number(route.outputBound), controller.signal)) {
+          output += part;
+          if (!pieces.join('').startsWith(output)) throw new Error('Invalid fixture output');
+          ttft ??= Date.now() - started;
+          send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content: part }, finish_reason: null }] });
           first = false;
         }
-        continue;
+        if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
+        const raw = ctx.options.finalUsage ? ctx.options.finalUsage() : fixtureUsage;
+        final = usageReport(raw);
+        finishReason = 'stop';
+        send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+        if (stream_options?.include_usage && final) send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [], usage: raw });
       }
-      const content = next.value as string;
-      output += content;
-      if (output.length > pieces.join('').length || !pieces.join('').startsWith(output)) throw new Error('Fixture output exceeds verified bound');
-      send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { ...(first ? { role: 'assistant' } : {}), content }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
-      first = false;
+      if (disconnected || controller.signal.aborted) throw new Error('interrupted');
+      if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
+      await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
+      terminal = true;
+    } catch (error) {
+      if (final && !disconnected && ctx.fenceAlive()) {
+        await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
+        terminal = true;
+      } else await release(asGatewayError(error).code ?? 'upstream_error');
+      if (!disconnected && error instanceof UpstreamClientError && error.kind === 'timeout') send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: 'The model provider timed out.', type: 'timeout', code: 'timeout' } });
+    } finally {
+      clearInterval(keepalive);
+      if (!disconnected && !reply.raw.destroyed) reply.raw.end('data: [DONE]\n\n');
     }
-    if (reply.raw.destroyed) throw new Error('Client disconnected');
-    if (omniAdapter) {
-      if (!completed || !final) throw new Error('Incomplete OmniRoute output');
-    } else {
-      if (output !== pieces.join('')) throw new Error('Incomplete fixture output');
-      final = validatedFixtureUsage();
-    }
-    if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('Gateway unavailable');
-    await ctx.billing.settle(reservationId, accountId, BigInt(final.prompt_tokens), BigInt(final.completion_tokens), controller.signal);
-    settled = true;
-    if (first) send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }], ...(includeUsage ? { usage: null } : {}) });
-    send({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: finishReason }], ...(includeUsage ? { usage: null } : {}) });
-    if (includeUsage) send({ ...base, object: 'chat.completion.chunk', choices: [], usage: final });
-    reply.raw.end('data: [DONE]\n\n');
+    return reply;
   } catch (error) {
-    if (!settled && ctx.fenceAlive()) try { await ctx.billing.release(reservationId, accountId, controller.signal.aborted ? 'interrupted' : 'failed'); } catch { /* do not log billing or request data */ }
-    reply.raw.destroy();
+    await release(asGatewayError(error).code ?? 'upstream_error');
+    if (disconnected) return reply;
+    return sendGatewayError(reply, asGatewayError(error));
   } finally {
-    controller.abort();
-    if (iterator) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const cleanup = Promise.resolve()
-        .then(() => iterator!.return(undefined))
-        .then(() => 'stopped' as const, () => 'failed' as const);
-      const deadline = new Promise<'timed_out'>(resolve => { timer = setTimeout(() => resolve('timed_out'), upstreamCleanupTimeoutMs); });
-      const result = await Promise.race([cleanup, deadline]);
-      if (timer) clearTimeout(timer);
-      // Cancellation cleanup is intentionally bounded; do not log adapter or
-      // request details, and do not claim that a stuck upstream stopped.
-      void result;
-    }
+    upstream?.close();
     admission.release(); ctx.activeControllers.delete(controller); reply.raw.off('close', onClose);
   }
 }
 
 export function registerChat(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Body: CompletionRequest }>('/v1/chat/completions', {
-    preHandler: ctx.authorizeKey,
-    schema: completionSchema,
+    bodyLimit: 20 * 1024 * 1024, preValidation: rejectUnsupported, preHandler: ctx.authorizeKey, schema: completionSchema,
   }, async (request, reply) => {
     const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? '');
-    const accountId = match && await ctx.keys.authenticate(match[1]);
-    if (!accountId) return reply.code(401).send({ error: { message: 'Invalid API key', type: 'authentication_error' } });
-    return complete(request, reply, accountId, 'api', ctx);
+    const key = match && await ctx.keys.authenticateKey(match[1]);
+    if (!key) return sendGatewayError(reply, new GatewayError(401, 'authentication_error', 'Invalid API key'));
+    if (key.allowedModels?.length && !key.allowedModels.includes(request.body.model)) return sendGatewayError(reply, new GatewayError(403, 'permission_error', 'This API key cannot use the requested model.', 'model_not_allowed'));
+    return complete(request, reply, key.userId, 'api', ctx, key.keyId);
   });
 }
