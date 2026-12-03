@@ -24,6 +24,12 @@ Notes:
 - Once a tier is connected, the built-in `fixture-enabled` test model is no longer offered. Disconnect all tiers to return to it.
 - Input/output token limits are the reservation ceilings for models in the connected tier (defaults 16,000 / 4,000). The output limit is sent to OmniRoute as `max_tokens`.
 
+## Test models (owner) and the Playground (customer)
+
+- **Owner test:** on **Owner models**, each listed model has a **Test** button. It sends one short prompt (`Reply with the single word: OK`, at most 64 output tokens, never above the tier output limit) straight to OmniRoute with that tier's key and shows OK/failed, latency, tokens and the start of the reply. Owner tests are **not charged to any customer** and do not create reservations or ledger rows, but they do cost real upstream usage. Every test is logged under **Recent model tests** (table `owner_model_test`, append-only; the prompt is not stored, only a 280-character reply preview). A model that needs no price yet can be tested.
+- **Playground:** customers open **Playground** (`/playground`), pick a model (the picker shows its tier), optionally set a system prompt, and chat. The conversation stays in the browser tab only. Each reply is billed exactly like an API call — same price, same tier balance, same limits — through the signed-in session, so no API key is needed in the browser. Under each reply: tier, input/output tokens, tokens processed and latency. In **Usage** these calls are labelled **Playground**. Replies are not streamed in this version.
+- **Use this in code:** the panel next to the chat shows the current request as `curl`, Python or Node.js (OpenAI SDK) against `<printed URL>/v1`, with the placeholder `KIPS_API_KEY` — never a real key.
+
 ## Optional: a single fixed OmniRoute model from environment variables (native launcher)
 
 Only select `KIPS_LOCAL_MODEL_MODE=omniroute` if you intend to send prompts to your own provider and accept its usage charges. In the same terminal set `KIPS_OMNI_BASE_URL` (HTTPS or loopback HTTP), `KIPS_OMNI_MODEL` (the exact model ID), `KIPS_OMNI_INPUT_BOUND`, `KIPS_OMNI_OUTPUT_BOUND` and `KIPS_OMNI_API_KEY` (inject from your local secret store; do not commit it or send it in chat). Then run `npm run local`. Set `KIPS_LOCAL_MODEL_MODE=fixture` to switch back on the next launch. The customer API key is separate from the upstream key.

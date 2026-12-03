@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, type Price, type UpstreamConnection, type UpstreamOverview, type Tier } from '../api.js';
+import { api, ApiError, tierLabel, type ModelTest, type Price, type UpstreamConnection, type UpstreamOverview, type Tier } from '../api.js';
 import { formatDate, formatDateTitle } from '../format.js';
 import { useGuardedAction } from '../hooks/useGuardedAction.js';
 import { useLatest } from '../hooks/useLatest.js';
@@ -21,7 +21,49 @@ function ConnectionStatus({ connection }: { connection: UpstreamConnection | nul
   return <Badge variant="green">Connected</Badge>;
 }
 
-function TierCard({ tier, boundary, connection, prices, duplicates, onChanged }: Pick<VerifiedPortal, 'boundary'> & { tier: Tier; connection: UpstreamConnection | null; prices: Map<string, Price>; duplicates: Set<string>; onChanged: (next: UpstreamConnection | null) => void }) {
+/** One-click owner test of a model. Not billed to any customer; logged on the server. */
+function ModelTestButton({ boundary, model, disabled, onTested }: Pick<VerifiedPortal, 'boundary'> & { model: string; disabled: boolean; onTested: (result: ModelTest) => void }) {
+  const action = useGuardedAction(boundary);
+  const mounted = useMounted();
+  const [result, setResult] = useState<ModelTest | null>(null);
+  const [failure, setFailure] = useState('');
+  function test() {
+    setFailure('');
+    void action.run(async () => {
+      try {
+        const next = await api.testModel(model);
+        if (!mounted() || !boundary.isCurrent()) return;
+        setResult(next);
+        onTested(next);
+      } catch (error) {
+        if (mounted() && boundary.isCurrent()) setFailure(errorText(error));
+      }
+    });
+  }
+  return <div className="flex min-w-0 flex-col items-end gap-1">
+    <Button type="button" size="sm" variant="outline" disabled={disabled || action.pending} onClick={test} aria-label={`Test ${model}`}>{action.pending ? 'Testing…' : 'Test'}</Button>
+    {result && <p className="text-right text-xs" data-testid={`test-result-${model}`}>
+      {result.ok ? <><Badge variant="green">Works</Badge> {(result.latencyMs / 1000).toFixed(1)} s · {result.inputTokens} in / {result.outputTokens} out{result.reply ? <> · <span className="break-words">“{result.reply.slice(0, 60)}”</span></> : null}</> : <><Badge variant="red">Failed</Badge> <span className="break-words">{result.error}</span></>}
+    </p>}
+    {failure && <p className="text-right text-xs text-red-700 dark:text-red-400">{failure}</p>}
+  </div>;
+}
+
+function TestLog({ items }: { items: ModelTest[] }) {
+  if (!items.length) return null;
+  return <Card className="min-w-0 space-y-3 p-5">
+    <h2 className="text-xl font-bold">Recent model tests</h2>
+    <p className="text-sm text-muted-foreground">Owner tests go straight to OmniRoute and are not charged to any customer. Each test sends a short prompt with a 64-token output cap.</p>
+    <ul className="divide-y rounded-lg border" aria-label="Recent model tests">
+      {items.map(item => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+        <span className="flex min-w-0 items-center gap-2"><Badge variant={item.ok ? 'green' : 'red'}>{item.ok ? 'OK' : 'Failed'}</Badge><code className="break-all">{item.model}</code><span className="text-muted-foreground">{tierLabel(item.tier)}</span></span>
+        <span className="text-xs text-muted-foreground">{item.ok ? `${item.inputTokens} in / ${item.outputTokens} out · ` : `${item.error} · `}{(item.latencyMs / 1000).toFixed(1)} s{item.createdAt ? <> · <time title={formatDateTitle(item.createdAt)}>{formatDate(item.createdAt)}</time></> : null}</span>
+      </li>)}
+    </ul>
+  </Card>;
+}
+
+function TierCard({ tier, boundary, connection, prices, duplicates, onChanged, onTested }: Pick<VerifiedPortal, 'boundary'> & { tier: Tier; connection: UpstreamConnection | null; prices: Map<string, Price>; duplicates: Set<string>; onChanged: (next: UpstreamConnection | null) => void; onTested: (result: ModelTest) => void }) {
   const label = tier[0].toUpperCase() + tier.slice(1);
   const [baseURL, setBaseURL] = useState(connection?.baseURL ?? '');
   const [apiKey, setApiKey] = useState('');
@@ -131,8 +173,9 @@ function TierCard({ tier, boundary, connection, prices, duplicates, onChanged }:
             {models.map(model => {
               const price = prices.get(model);
               return <li key={model} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2 text-sm" data-testid={`model-${model}`}>
-                <code className="min-w-0 break-all">{model}</code>
-                {duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}
+                <span className="flex min-w-0 flex-wrap items-center gap-2"><code className="min-w-0 break-all">{model}</code>
+                {duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}</span>
+                <ModelTestButton boundary={boundary} model={model} disabled={duplicates.has(model)} onTested={onTested} />
               </li>;
             })}
           </ul>
@@ -146,7 +189,14 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
   const [prices, setPrices] = useState<Map<string, Price>>(new Map());
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [tests, setTests] = useState<ModelTest[]>([]);
   const latest = useLatest(boundary);
+  const testsLatest = useLatest(boundary);
+
+  async function loadTests() {
+    const ticket = testsLatest.begin();
+    try { const result = await api.modelTests(); if (ticket.isLatest()) setTests(result.items); } catch { /* the log is informational */ }
+  }
 
   async function loadPrices() {
     const ticket = latest.begin();
@@ -175,7 +225,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
     await loadPrices();
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); void loadTests(); }, []);
 
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
@@ -186,7 +236,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
       {overview && !overview.available && <Notice variant="warning">Key storage is not configured on this server. Set <code>KIPS_UPSTREAM_SECRET</code> (32+ characters) and restart.</Notice>}
       {overview?.envOverride && <Notice variant="warning">The server was started with a fixed OmniRoute model from environment variables. Customers use that model, not the tier connections below, until it is restarted without <code>KIPS_LOCAL_MODEL_MODE=omniroute</code>.</Notice>}
       {overview?.duplicates?.length ? <Notice variant="warning">Listed by more than one tier — not offered: {overview.duplicates.join(', ')}</Notice> : null}
-      {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])}
+      {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])} onTested={() => void loadTests()}
         onChanged={next => { setOverview(current => {
           if (!current) return current;
           const tiers = current.tiers.map(item => item.tier === tier ? { ...item, connection: next } : item);
@@ -194,6 +244,7 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
           for (const item of tiers) for (const model of item.connection?.models ?? []) { if (seen.has(model)) duplicates.add(model); else seen.add(model); }
           return { ...current, tiers, duplicates: [...duplicates].sort() };
         }); void loadPrices(); }} />)}
+      {overview?.available && <TestLog items={tests} />}
     </div>
   </main>;
 }

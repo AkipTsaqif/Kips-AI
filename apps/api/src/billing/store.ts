@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { MAX_UNITS, tokenCharge } from './fixed.js';
 
-type Reservation = { id: string; accountId: string; model: string; inputBound: bigint; outputBound: bigint; tier?: 'regular' | 'premium' | 'unrestricted' };
+type Reservation = { id: string; accountId: string; model: string; inputBound: bigint; outputBound: bigint; tier?: 'regular' | 'premium' | 'unrestricted'; source?: 'api' | 'playground' };
 
 export function createBillingStore(db: Pool, generation?: () => string | undefined) {
   function throwIfAborted(signal?: AbortSignal) {
@@ -68,7 +68,10 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
         if (hold > available) throw new Error('Insufficient balance');
         await client.query('UPDATE customer_tier_balance SET credits = credits - $1 WHERE user_id = $2 AND tier = $3', [hold.toString(), request.accountId, tier]);
         if (tier === 'regular') await client.query('UPDATE customer_balance SET credits = credits - $1 WHERE user_id = $2', [hold.toString(), request.accountId]);
-        await client.query('INSERT INTO billing_reservation (id, user_id, model, price_version, multiplier, input_bound, output_bound, hold_amount, tier) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [request.id, request.accountId, request.model, price.rows[0].version, multiplier.toString(), request.inputBound.toString(), request.outputBound.toString(), hold.toString(), tier]);
+        const values = [request.id, request.accountId, request.model, price.rows[0].version, multiplier.toString(), request.inputBound.toString(), request.outputBound.toString(), hold.toString(), tier];
+        // `source` (migration 012) is written only for playground calls, so API calls work on older schemas too.
+        if (request.source === 'playground') await client.query('INSERT INTO billing_reservation (id, user_id, model, price_version, multiplier, input_bound, output_bound, hold_amount, tier, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [...values, 'playground']);
+        else await client.query('INSERT INTO billing_reservation (id, user_id, model, price_version, multiplier, input_bound, output_bound, hold_amount, tier) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', values);
         return { id: request.id, multiplier, hold };
       });
     },

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CreditCard, KeyRound, LayoutDashboard, Menu, Moon, Monitor, SlidersHorizontal, Sun, Wallet, ChartNoAxesCombined, Boxes } from 'lucide-react';
+import { CreditCard, KeyRound, LayoutDashboard, Menu, Moon, Monitor, SlidersHorizontal, Sun, Wallet, ChartNoAxesCombined, Boxes, MessageSquareText } from 'lucide-react';
 import { api, currentSessionGeneration } from './api.js';
 import { useAccount } from './hooks/useAccount.js';
 import type { VerifiedPortal } from './usePortalSession.js';
@@ -10,6 +10,7 @@ const links = [
   { href: '/top-up', label: 'Top up', icon: Wallet },
   { href: '/keys', label: 'API keys', icon: KeyRound },
   { href: '/usage', label: 'Usage', icon: ChartNoAxesCombined },
+  { href: '/playground', label: 'Playground', icon: MessageSquareText },
 ];
 const ownerLinks = [
   { href: '/owner/payments', label: 'Owner payments', icon: CreditCard },

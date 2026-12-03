@@ -219,6 +219,42 @@ export function createApp(options: CreateAppOptions) {
     try { return await upstreams.refresh(request.params.tier); }
     catch (error) { return upstreamError(reply, error); }
   });
+  // Owner model test: one short call straight to the tier's OmniRoute connection.
+  // No customer balance, reservation or ledger row is touched; every attempt is logged.
+  const OWNER_TEST_MAX_TOKENS = 64;
+  app.post<{ Body: { model: string; prompt?: string } }>('/api/owner/model-tests', {
+    preHandler: [requireOrigin, requireOwner],
+    schema: { body: { type: 'object', additionalProperties: false, required: ['model'], properties: { model: { type: 'string', minLength: 1, maxLength: 300 }, prompt: { type: 'string', minLength: 1, maxLength: 2000 } } } },
+  }, async (request, reply) => {
+    const route = (await modelRoute()).get(request.body.model);
+    if (!route) return reply.code(404).send({ error: 'This model is not offered. Connect its tier, or reload models.', code: 'model_not_found' });
+    const prompt = request.body.prompt ?? 'Reply with the single word: OK';
+    const started = Date.now();
+    let outcome: { ok: true; content: string; inputTokens: number; outputTokens: number; finishReason: string } | { ok: false; error: string };
+    if (!route.adapter) {
+      outcome = { ok: true, content: pieces.join(''), inputTokens: usage.prompt_tokens, outputTokens: usage.completion_tokens, finishReason: 'stop' };
+    } else {
+      try {
+        const result = await route.adapter.complete({ messages: [{ role: 'user', content: prompt }], model: request.body.model, maxTokens: OWNER_TEST_MAX_TOKENS }, AbortSignal.timeout(60_000));
+        outcome = { ok: true, content: result.content, inputTokens: result.usage.prompt_tokens, outputTokens: result.usage.completion_tokens, finishReason: result.finishReason };
+      } catch (error) {
+        const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? ` (HTTP ${error.status})` : '';
+        outcome = { ok: false, error: `${error instanceof Error ? error.message : 'Upstream call failed'}${status}` };
+      }
+    }
+    const latencyMs = Date.now() - started;
+    const id = randomUUID();
+    const preview = outcome.ok ? outcome.content.slice(0, 280) : null;
+    await database.query(
+      'INSERT INTO owner_model_test (id, owner_id, tier, model, ok, latency_ms, input_tokens, output_tokens, finish_reason, error, reply_preview) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+      [id, options.ownerAccountId!, route.tier, request.body.model, outcome.ok, latencyMs, outcome.ok ? outcome.inputTokens : null, outcome.ok ? outcome.outputTokens : null, outcome.ok ? outcome.finishReason : null, outcome.ok ? null : outcome.error.slice(0, 500), preview],
+    );
+    return { id, tier: route.tier, model: request.body.model, latencyMs, ...(outcome.ok ? { ok: true, reply: outcome.content, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, finishReason: outcome.finishReason } : { ok: false, error: outcome.error }) };
+  });
+  app.get('/api/owner/model-tests', { preHandler: requireOwner }, async () => {
+    const rows = await database.query('SELECT * FROM owner_model_test ORDER BY created_at DESC, id DESC LIMIT 50');
+    return { items: rows.rows.map(row => ({ id: row.id, tier: row.tier, model: row.model, ok: row.ok, latencyMs: row.latency_ms, inputTokens: row.input_tokens, outputTokens: row.output_tokens, finishReason: row.finish_reason, error: row.error, replyPreview: row.reply_preview, createdAt: (row.created_at as Date).toISOString() })) };
+  });
   app.delete<{ Params: { tier: Tier } }>('/api/owner/upstreams/:tier', {
     preHandler: [requireOrigin, requireOwner],
     schema: { params: { type: 'object', required: ['tier'], properties: { tier: tierSchema } } },
@@ -246,7 +282,7 @@ export function createApp(options: CreateAppOptions) {
     }
     const rows = await database.query(`SELECT r.*, to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time, l.id AS ledger_id FROM billing_reservation r LEFT JOIN billing_ledger l ON l.reservation_id = r.id WHERE r.user_id = $1 AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2::timestamptz, $3::text)) ORDER BY r.created_at DESC, r.id DESC LIMIT $4`, [current.user.id, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1]);
     const page = rows.rows.slice(0, limit);
-    const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, tier: row.tier, status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
+    const items = page.map(row => ({ requestId: row.id, createdAt: row.created_at.toISOString(), model: row.model, tier: row.tier, source: row.source ?? 'api', status: row.outcome ?? row.status, inputTokens: row.input_tokens === null ? null : Number(row.input_tokens), outputTokens: row.output_tokens === null ? null : Number(row.output_tokens), multiplier: formatUnits(BigInt(row.multiplier)), creditsDeducted: formatUnits(BigInt(row.charge ?? 0)), ledgerEntryId: row.ledger_id ?? null }));
     const last = page.at(-1);
     return { items, nextCursor: rows.rows.length > limit && last ? Buffer.from(JSON.stringify({ createdAt: last.cursor_time, id: last.id })).toString('base64url') : null };
   });
@@ -319,20 +355,41 @@ export function createApp(options: CreateAppOptions) {
     const route = await modelRoute();
     return { object: 'list', data: [...route.keys()].map(id => ({ id, object: 'model', created: 0, owned_by: 'kips' })) };
   });
-  app.post<{ Body: CompletionRequest }>('/v1/chat/completions', {
-    preHandler: authorizeKey,
-    schema: {
-      body: {
-        type: 'object', additionalProperties: false, required: ['model', 'messages'],
-        properties: {
-          model: { type: 'string', minLength: 1 },
-          messages: { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: false, required: ['role', 'content'], properties: { role: { type: 'string', enum: ['system', 'user', 'assistant'] }, content: { type: 'string' } } } },
-          stream: { type: 'boolean' },
-          stream_options: { type: 'object', additionalProperties: false, properties: { include_usage: { type: 'boolean' } } },
-        },
+  const completionSchema = {
+    body: {
+      type: 'object', additionalProperties: false, required: ['model', 'messages'],
+      properties: {
+        model: { type: 'string', minLength: 1 },
+        messages: { type: 'array', minItems: 1, items: { type: 'object', additionalProperties: false, required: ['role', 'content'], properties: { role: { type: 'string', enum: ['system', 'user', 'assistant'] }, content: { type: 'string' } } } },
+        stream: { type: 'boolean' },
+        stream_options: { type: 'object', additionalProperties: false, properties: { include_usage: { type: 'boolean' } } },
       },
     },
+  } as const;
+  // Customer portal playground: same admission, billing and limits as the API, but the
+  // account comes from the verified session (no API key in the browser). Buffered only.
+  app.post<{ Body: CompletionRequest }>('/api/playground/completions', {
+    preHandler: [requireOrigin, requireVerifiedSession],
+    schema: completionSchema,
   }, async (request, reply) => {
+    if (request.body.stream || request.body.stream_options) return reply.code(400).send({ error: { message: 'The playground does not stream', type: 'invalid_request_error' } });
+    const current = await session(request);
+    if (!current?.user.emailVerified) return reply.code(401).send({ error: { message: 'Verified session required', type: 'authentication_error' } });
+    const started = Date.now();
+    const result = await complete(request, reply, current.user.id, 'playground');
+    if (result && typeof result === 'object' && 'object' in result) return { ...result, kips: { tier: (await modelRoute()).get(request.body.model)?.tier ?? null, latencyMs: Date.now() - started } };
+    return result;
+  });
+  app.post<{ Body: CompletionRequest }>('/v1/chat/completions', {
+    preHandler: authorizeKey,
+    schema: completionSchema,
+  }, async (request, reply) => {
+    const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? '');
+    const accountId = match && await keys.authenticate(match[1]);
+    if (!accountId) return reply.code(401).send({ error: { message: 'Invalid API key', type: 'authentication_error' } });
+    return complete(request, reply, accountId, 'api');
+  });
+  async function complete(request: import('fastify').FastifyRequest<{ Body: CompletionRequest }>, reply: import('fastify').FastifyReply, accountId: string, source: 'api' | 'playground') {
     const { model, stream, stream_options } = request.body;
     const route = (await modelRoute()).get(model);
     if (!route) {
@@ -348,9 +405,6 @@ export function createApp(options: CreateAppOptions) {
     if (!omniAdapter && (request.body.messages.length > 16 || request.body.messages.some(message => Buffer.byteLength(message.content, 'utf8') > 4096))) {
       return reply.code(400).send({ error: { message: 'Fixture input exceeds bound', type: 'invalid_request_error' } });
     }
-    const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? '');
-    const accountId = match && await keys.authenticate(match[1]);
-    if (!accountId) return reply.code(401).send({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     if (!fenceAlive) return reply.code(503).send({ error: { message: 'Gateway unavailable', type: 'server_error' } });
     const admission = limiter.admit(accountId);
     if (!admission.accepted) return reply.header('Retry-After', admission.retryAfter).code(429).send({ error: { message: 'Gateway limit exceeded', type: 'rate_limit_error', code: admission.code } });
@@ -361,7 +415,7 @@ export function createApp(options: CreateAppOptions) {
     const onClose = () => { disconnected = true; controller.abort(); };
     reply.raw.once('close', onClose);
     try {
-      await billing.reserve({ id: reservationId, accountId, model, inputBound, outputBound, tier: route.tier });
+      await billing.reserve({ id: reservationId, accountId, model, inputBound, outputBound, tier: route.tier, source });
     } catch (error) {
       reply.raw.off('close', onClose);
       admission.release(); activeControllers.delete(controller);
@@ -490,6 +544,6 @@ export function createApp(options: CreateAppOptions) {
       }
       admission.release(); activeControllers.delete(controller); reply.raw.off('close', onClose);
     }
-  });
+  }
   return app;
 }

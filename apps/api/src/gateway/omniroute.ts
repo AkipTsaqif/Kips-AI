@@ -50,7 +50,8 @@ export type AdapterOptions = {
   allowInsecureHttp?: boolean;
 };
 
-export type OmniRouteRequest = { messages: OmniRouteMessage[]; model?: string };
+// maxTokens may only lower the configured output bound (owner tests use a small cap).
+export type OmniRouteRequest = { messages: OmniRouteMessage[]; model?: string; maxTokens?: number };
 
 type RequestState = {
   signal: AbortSignal;
@@ -216,7 +217,7 @@ function makeRequestState(parent: AbortSignal, timeoutMs: number): RequestState 
 
 async function openRequest(
   config: OmniRouteConfig,
-  request: { messages: OmniRouteMessage[]; model?: string; stream: boolean },
+  request: { messages: OmniRouteMessage[]; model?: string; maxTokens?: number; stream: boolean },
   parent: AbortSignal,
   timeoutMs: number,
   fetchImpl: typeof fetch,
@@ -236,7 +237,7 @@ async function openRequest(
         model: request.model ?? config.model,
         messages: request.messages,
         stream: request.stream,
-        max_tokens: config.outputBound,
+        max_tokens: request.maxTokens !== undefined && Number.isSafeInteger(request.maxTokens) && request.maxTokens > 0 ? Math.min(request.maxTokens, config.outputBound) : config.outputBound,
         ...(request.stream ? { stream_options: { include_usage: true } } : {}),
       }),
       signal: state.signal,
