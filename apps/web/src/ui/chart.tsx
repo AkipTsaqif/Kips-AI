@@ -17,6 +17,7 @@ function Chart({ label, height = 240, formatY = defaultFormat, data, series, lin
   const y = (value: number) => top + plotHeight * (1 - value / maximum);
   return <figure role="figure" aria-labelledby={titleId} className="min-w-0">
     <figcaption id={titleId}>{label}</figcaption>
+    {series.length > 1 && <ul className="flex flex-wrap gap-4 text-sm" aria-label={`${label} legend`}>{series.map((key, i) => <li key={key} className="flex items-center gap-1"><span aria-hidden="true" style={{ backgroundColor: colors[i % colors.length], opacity: 1 - (i % 4) * 0.18, width: 12, height: 12, display: 'inline-block' }} />{key}</li>)}</ul>}
     {data.length === 0 ? <p>No data available</p> : <>
       <svg aria-hidden="true" viewBox={`0 0 ${width} ${height}`} width="100%" style={{ display: 'block', color: 'var(--foreground)' }}>
         {[0, 0.25, 0.5, 0.75, 1].map(fraction => <g key={fraction}>
