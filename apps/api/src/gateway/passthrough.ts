@@ -91,7 +91,8 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       const status = [400, 404, 413, 422, 429].includes(response.status) ? response.status : 502;
       if (status === 429 && response.headers.get('retry-after')) reply.header('Retry-After', response.headers.get('retry-after')!);
       await response.body?.cancel();
-      return fail(reply, status, 'upstream_error', 'Upstream request failed');
+      const code = status === 400 || status === 422 ? 'invalid_request_error' : status === 404 ? 'model_not_found' : status === 413 ? 'request_too_large' : status === 429 ? 'rate_limit_error' : response.status === 401 || response.status === 403 ? 'upstream_auth_error' : 'upstream_error';
+      return fail(reply, status, code, 'Upstream request failed');
     }
     if (streamed && mode === 'create') {
       reply.hijack(); reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'X-Generation-Id': `gen-${reservation}` });
@@ -149,7 +150,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     }
     if (error instanceof BillingError) return fail(reply, ['price_not_found', 'charge_overflow'].includes(error.code) ? 503 : 402, error.code === 'charge_overflow' ? 'model_unavailable' : error.code, error.message, error.metadata);
     if (error instanceof EstimateError) return fail(reply, 400, error.code, error.message, error.metadata);
-    return fail(reply, timedOut ? 504 : 502, timedOut ? 'upstream_timeout' : 'upstream_error', timedOut ? 'Upstream timed out' : 'Upstream request failed');
+    return fail(reply, timedOut ? 504 : 502, timedOut ? 'timeout' : 'upstream_error', timedOut ? 'Upstream timed out' : 'Upstream request failed');
   } finally {
     if (timeout) clearTimeout(timeout);
     if (reservation && !terminal && ctx.fenceAlive()) { try { await ctx.billing.releaseCall(reservation, who.accountId, controller.signal.aborted && !timedOut ? 'interrupted' : 'failed', { streamed, cancelled: controller.signal.aborted && !timedOut }); } catch { /* fence recovery handles outstanding holds */ } }
