@@ -4,6 +4,7 @@ import { fixtureStream, pieces, usage as fixtureUsage } from '../../fixture.js';
 import { BillingError } from '../../billing/store.js';
 import { attributionId, GatewayError, sendGatewayError, type RequestStats, type UsageReport } from '../../gateway/contracts.js';
 import { estimateChatHold, EstimateError } from '../../gateway/estimate.js';
+import { createModelHealth } from '../../gateway/health.js';
 import { completionSchema } from '../../gateway/schema/chat.js';
 import { parseSse } from '../../gateway/sse.js';
 import { UpstreamClientError, type UpstreamHeaders, type UpstreamResponse } from '../../gateway/upstream-client.js';
@@ -85,6 +86,8 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
   reply.raw.once('close', onClose);
   let reserved = false, terminal = false;
   let upstream: UpstreamResponse | undefined;
+  let upstreamCalled = false, healthError: string | undefined;
+  const health = createModelHealth(ctx.database);
   let ttft: number | undefined, finishReason: string | undefined, nativeFinishReason: string | undefined;
   const stats = (errorCode?: string): RequestStats => ({ latencyMs: Date.now() - started, ttftMs: ttft, streamed: !!stream, cancelled: disconnected, finishReason, nativeFinishReason, errorCode });
   const release = async (code: string) => {
@@ -111,6 +114,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     if (body.max_tokens === undefined && body.max_completion_tokens === undefined) body.max_tokens = Number(route.outputBound);
     if (stream) body.stream_options = { ...stream_options, include_usage: true };
     if (route.upstreamClient) {
+      upstreamCalled = true;
       upstream = await route.upstreamClient.open(body, controller.signal, attribution);
       if (!upstream.response.ok) throw await responseError(upstream);
     }
@@ -181,21 +185,26 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
       await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
       terminal = true;
     } catch (error) {
+      healthError = disconnected ? undefined : asGatewayError(error).code ?? 'upstream_error';
       if (final && !disconnected && ctx.fenceAlive()) {
         await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
         terminal = true;
       } else await release(asGatewayError(error).code ?? 'upstream_error');
-      if (!disconnected && error instanceof UpstreamClientError && error.kind === 'timeout') send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: 'The model provider timed out.', type: 'timeout', code: 'timeout' } });
+      if (!disconnected && ((error instanceof UpstreamClientError && error.kind === 'timeout') || (error instanceof GatewayError && error.code === 'missing_usage'))) { const mapped = asGatewayError(error); send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
     } finally {
       clearInterval(keepalive);
       if (!disconnected && !reply.raw.destroyed) reply.raw.end('data: [DONE]\n\n');
     }
     return reply;
   } catch (error) {
+    healthError = disconnected ? undefined : asGatewayError(error).code ?? 'upstream_error';
     await release(asGatewayError(error).code ?? 'upstream_error');
     if (disconnected) return reply;
     return sendGatewayError(reply, asGatewayError(error));
   } finally {
+    if (upstreamCalled && !disconnected) {
+      try { if (healthError) await health.recordFailure(model, route.tier, healthError); else await health.recordSuccess(model, route.tier); } catch (error) { request.log.error(error, 'Failed to record model health'); }
+    }
     upstream?.close();
     admission.release(); ctx.activeControllers.delete(controller); reply.raw.off('close', onClose);
   }
