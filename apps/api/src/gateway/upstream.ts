@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createOmniRouteAdapter, normalizeBaseURL, type OmniRouteAdapter } from './omniroute.js';
+import { createUpstreamClient } from './upstream-client.js';
 
 export const TIERS = ['regular', 'premium', 'unrestricted'] as const;
 export type Tier = typeof TIERS[number];
@@ -89,6 +90,7 @@ type Row = {
   tier: Tier; base_url: string; api_key_ciphertext: string; api_key_last4: string; allow_insecure_http: boolean;
   input_bound: number; output_bound: number; models: string[]; models_refreshed_at: Date | null;
   last_error: string | null; last_checked_at: Date | null; updated_at: Date;
+  default_output_hold?: number; timeout_first_token_ms?: number; timeout_idle_ms?: number; timeout_total_ms?: number; trusted_private_http?: boolean;
 };
 
 const iso = (value: Date | null) => value ? value.toISOString() : null;
@@ -180,11 +182,13 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
       let cached = adapters.get(tier);
       if (!cached || cached.stamp !== stamp) {
         const apiKey = openApiKey(secret, current.api_key_ciphertext);
-        const adapter = createOmniRouteAdapter({ baseURL: current.base_url, apiKey, model: 'per-request', inputBound: current.input_bound, outputBound: current.output_bound }, { allowInsecureHttp: current.allow_insecure_http, fetchImpl });
+        const adapter = createOmniRouteAdapter({ baseURL: current.base_url, apiKey, model: 'per-request', inputBound: current.input_bound, outputBound: current.output_bound }, { allowInsecureHttp: current.allow_insecure_http || current.trusted_private_http, fetchImpl });
         cached = { stamp, adapter };
         adapters.set(tier, cached);
       }
-      return { models: current.models, inputBound: current.input_bound, outputBound: current.output_bound, adapter: cached.adapter };
+      const settings = { defaultOutputHold: current.default_output_hold ?? 1024, timeoutFirstTokenMs: current.timeout_first_token_ms ?? 120000, timeoutIdleMs: current.timeout_idle_ms ?? 90000, timeoutTotalMs: current.timeout_total_ms ?? 900000, trustedPrivateHttp: current.trusted_private_http ?? false };
+      const upstreamClient = createUpstreamClient({ baseURL: current.base_url, apiKey: openApiKey(secret, current.api_key_ciphertext), allowInsecureHttp: current.allow_insecure_http, ...settings, fetchImpl });
+      return { models: current.models, inputBound: current.input_bound, outputBound: current.output_bound, adapter: cached.adapter, upstreamClient, ...settings };
     },
   };
 }
