@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { Pool } from 'pg';
 import { createOmniRouteAdapter, normalizeBaseURL, type OmniRouteAdapter } from './omniroute.js';
+import { createUpstreamClient } from './upstream-client.js';
 import { deriveModelCapabilitiesMap, modelIdsFromRows, normalizeModelCapabilitiesMap, type ModelCapabilitiesMap } from './capabilities.js';
 
 export const TIERS = ['regular', 'premium', 'unrestricted'] as const;
@@ -197,7 +198,7 @@ export type UpstreamStore = ReturnType<typeof createUpstreamStore>;
 export function createUpstreamStore(database: Pool, secret: string, fetchImpl: typeof fetch = fetch) {
   cipherKey(secret);
   // One adapter per tier, rebuilt whenever the row changes.
-  const adapters = new Map<Tier, { stamp: string; adapter: OmniRouteAdapter }>();
+  const adapters = new Map<Tier, { stamp: string; adapter: OmniRouteAdapter; upstreamClient: ReturnType<typeof createUpstreamClient> }>();
 
   async function row(tier: Tier): Promise<Row | undefined> {
     return (await database.query<Row>('SELECT * FROM upstream_tier WHERE tier = $1', [tier])).rows[0];
@@ -324,7 +325,8 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
       if (!cached || cached.stamp !== stamp) {
         const apiKey = openApiKey(secret, current.api_key_ciphertext);
         const adapter = createOmniRouteAdapter({ baseURL: current.base_url, apiKey, model: 'per-request', inputBound: current.input_bound, outputBound: current.output_bound }, { allowInsecureHttp: current.allow_insecure_http || current.trusted_private_http, fetchImpl });
-        cached = { stamp, adapter };
+        const upstreamClient = createUpstreamClient({ baseURL: current.base_url, apiKey, allowInsecureHttp: current.allow_insecure_http, trustedPrivateHttp: current.trusted_private_http, timeoutFirstTokenMs: current.timeout_first_token_ms, timeoutIdleMs: current.timeout_idle_ms, timeoutTotalMs: current.timeout_total_ms, fetchImpl });
+        cached = { stamp, adapter, upstreamClient };
         adapters.set(tier, cached);
       }
       return {
@@ -338,6 +340,7 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
         timeoutTotalMs: current.timeout_total_ms,
         trustedPrivateHttp: current.trusted_private_http,
         adapter: cached.adapter,
+        upstreamClient: cached.upstreamClient,
       };
     },
   };

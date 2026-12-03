@@ -1,11 +1,13 @@
 import type { FastifyInstance } from 'fastify';
-import { complete, completionSchema } from './v1/chat.js';
+import { complete, completionSchema, rejectUnsupported } from './v1/chat.js';
 import type { AppContext, CompletionRequest } from '../context.js';
 
 export function registerPlayground(app: FastifyInstance, ctx: AppContext) {
   // Customer portal playground: same admission, billing and limits as the API, but the
   // account comes from the verified session (no API key in the browser). Buffered only.
   app.post<{ Body: CompletionRequest }>('/api/playground/completions', {
+    bodyLimit: 20 * 1024 * 1024,
+    preValidation: rejectUnsupported,
     preHandler: [ctx.requireOrigin, ctx.requireVerifiedSession],
     schema: completionSchema,
   }, async (request, reply) => {
