@@ -35,10 +35,10 @@ export async function identity(ctx: AppContext, request: FastifyRequest, allowHe
   return key ? { accountId: key.userId, keyId: key.keyId, allowedModels: key.allowedModels } : null;
 }
 async function owned(ctx: AppContext, id: string, user: string) {
-  return Boolean((await ctx.database.query('SELECT 1 FROM responses_owner WHERE response_id = $1 AND user_id = $2', [id, user])).rowCount);
+  return (await ctx.database.query('SELECT tier, reservation_id FROM responses_owner WHERE response_id = $1 AND user_id = $2', [id, user])).rows[0];
 }
-async function remember(ctx: AppContext, id: unknown, user: string, key: string) {
-  if (typeof id === 'string' && id.length && id.length <= 500) await ctx.database.query('INSERT INTO responses_owner(response_id,user_id,api_key_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [id, user, key]);
+async function remember(ctx: AppContext, id: unknown, user: string, key: string, tier: string, reservation: string) {
+  if (typeof id === 'string' && id.length && id.length <= 500) await ctx.database.query('INSERT INTO responses_owner(response_id,user_id,api_key_id,tier,reservation_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING', [id, user, key, tier, reservation]);
 }
 export async function handle(ctx: AppContext, request: FastifyRequest, reply: FastifyReply, endpoint: Endpoint, mode: 'create' | 'count' | 'get' | 'delete' = 'create') {
   const who = await identity(ctx, request, endpoint === 'messages');
@@ -46,16 +46,18 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   const body = obj(request.body);
   if ((mode === 'create' || mode === 'count') && Object.keys(body).some(key => !allowedFields[endpoint].has(key))) return fail(reply, 400, 'unsupported_parameter', 'Unsupported parameter');
   const responseId = (request.params as { id?: string } | undefined)?.id;
-  if ((mode === 'get' || mode === 'delete') && (!responseId || !await owned(ctx, responseId, who.accountId))) return fail(reply, 404, 'response_not_found', 'Response not found');
-  if (endpoint === 'responses' && mode === 'create' && body.previous_response_id !== undefined && (typeof body.previous_response_id !== 'string' || !await owned(ctx, body.previous_response_id, who.accountId))) return fail(reply, 404, 'response_not_found', 'Response not found');
+  const owner = responseId ? await owned(ctx, responseId, who.accountId) : endpoint === 'responses' && typeof body.previous_response_id === 'string' ? await owned(ctx, body.previous_response_id, who.accountId) : undefined;
+  if ((mode === 'get' || mode === 'delete') && !owner) return fail(reply, 404, 'response_not_found', 'Response not found');
+  if (endpoint === 'responses' && mode === 'create' && body.previous_response_id !== undefined && !owner) return fail(reply, 404, 'response_not_found', 'Response not found');
   // Stored responses do not carry a model: route them using the original reservation model.
   let model = body.model;
   if (responseId) {
-    const found = await ctx.database.query("SELECT model FROM billing_reservation WHERE api_key_id = (SELECT api_key_id FROM responses_owner WHERE response_id=$1) AND endpoint='responses' ORDER BY created_at DESC LIMIT 1", [responseId]);
+    const found = await ctx.database.query("SELECT model FROM billing_reservation WHERE id = $2 OR ($2::text IS NULL AND api_key_id = (SELECT api_key_id FROM responses_owner WHERE response_id=$1) AND endpoint='responses') ORDER BY created_at DESC LIMIT 1", [responseId, owner?.reservation_id ?? null]);
     model = found.rows[0]?.model;
   }
   if (typeof model === 'string' && who.allowedModels !== null && !who.allowedModels.includes(model)) return reply.code(403).send({ error: { type: 'permission_error', code: 'model_not_allowed' } });
-  const route = typeof model === 'string' ? (await ctx.modelRoute()).get(model) : undefined;
+  const modelRoute = typeof model === 'string' ? (await ctx.modelRoute()).get(model) : undefined;
+  const route = modelRoute && owner?.tier ? { ...modelRoute, tier: owner.tier as typeof modelRoute.tier } : modelRoute;
   if (!route) return fail(reply, 404, 'model_not_found', 'Model not found');
   if (!ctx.fenceAlive()) return fail(reply, 503, 'gateway_unavailable', 'Gateway unavailable');
   const admission = ctx.limiter.admit(who.accountId);
@@ -124,7 +126,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
             if (event === 'message_stop') completed = true;
             if (event === 'error' || parsed.type === 'error') failed = true;
           } else {
-            if (event === 'response.created') await remember(ctx, obj(parsed.response).id, who.accountId, who.keyId);
+            if (event === 'response.created') await remember(ctx, obj(parsed.response).id, who.accountId, who.keyId, route.tier, reservation!);
             if (event === 'response.completed') { completed = true; final = usageFor('responses', obj(parsed.response).usage); }
             if (event === 'response.failed' || event === 'error' || parsed.type === 'response.failed' || parsed.type === 'error') failed = true;
           }
@@ -154,7 +156,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     if (mode === 'create') {
       const usage = usageFor(endpoint, result.usage);
       if (!usage) return fail(reply, 502, 'missing_usage', 'Upstream did not report usage');
-      if (endpoint === 'responses') await remember(ctx, result.id, who.accountId, who.keyId);
+      if (endpoint === 'responses') await remember(ctx, result.id, who.accountId, who.keyId, route.tier, reservation!);
       if (endpoint === 'embeddings') result.model = model;
       await ctx.billing.settleUsage(reservation!, who.accountId, usage, { streamed: false }, controller.signal); terminal = true;
     }

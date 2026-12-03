@@ -28,14 +28,14 @@ test('local bootstrap upgrades version 6 without changing existing quotes and is
   const upgraded = (await f.database.query('SELECT * FROM payment_quote WHERE id=$1', ['legacy-quote'])).rows[0];
   assert.deepEqual(upgraded, { ...legacyQuote, topup_rate_version: null, tier: 'regular' });
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 15);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 16);
   await f.database.query('UPDATE kips_local_rehearsal SET version=7');
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 15);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 16);
   // Earlier F3 bootstraps applied 007 but left the marker at 6.
   await f.database.query('UPDATE kips_local_rehearsal SET version=6');
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 15);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 16);
 });
 
 test('owner rates are audited and quotes retain their rate', async () => {

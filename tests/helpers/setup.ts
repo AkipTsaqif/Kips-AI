@@ -26,6 +26,7 @@ export async function setup(options: { omitTopupRate?: boolean; omitMerchantQris
     if (!options.omitTopupRate) await database.query(await readFile('db/migrations/013_production_gateway.sql', 'utf8'));
     if (!options.omitTopupRate) await database.query(await readFile('db/migrations/014_model_test_kind.sql', 'utf8'));
     if (!options.omitTopupRate) await database.query(await readFile('db/migrations/015_key_usage_index.sql', 'utf8'));
+  if (!options.omitTopupRate) await database.query(await readFile('db/migrations/016_responses_routing.sql', 'utf8'));
   }
   const messages: { to: string; subject: string; url: string }[] = [];
   const baseURL = 'http://127.0.0.1:3000';

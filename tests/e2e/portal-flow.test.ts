@@ -231,7 +231,7 @@ async function setupFixture() {
   try {
     const existing = await database.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     if (existing.rowCount) throw new Error('Test database is not empty');
-    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql', '007_topup_rate.sql', '008_merchant_qris.sql', '009_manual_unique_amount.sql', '010_upstream_tiers.sql', '011_tier_balances.sql', '012_playground.sql', '013_production_gateway.sql', '014_model_test_kind.sql', '015_key_usage_index.sql']) {
+    for (const name of ['001_identity.sql', '002_billing.sql', '003_gateway.sql', '004_payments.sql', '005_payment_reconciliation_identity.sql', '006_manual_shopeepay.sql', '007_topup_rate.sql', '008_merchant_qris.sql', '009_manual_unique_amount.sql', '010_upstream_tiers.sql', '011_tier_balances.sql', '012_playground.sql', '013_production_gateway.sql', '014_model_test_kind.sql', '015_key_usage_index.sql', '016_responses_routing.sql']) {
       await database.query(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
     }
     return { database, messages: [] as { to: string; subject: string; url: string }[] };

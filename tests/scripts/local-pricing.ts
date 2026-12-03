@@ -21,7 +21,7 @@ let api: ReturnType<typeof createApp> | undefined;
 let vite: Awaited<ReturnType<typeof createServer>> | undefined;
 try {
   if ((await database.query("SELECT 1 FROM pg_tables WHERE schemaname = 'public' LIMIT 1")).rowCount) throw new Error('Database must be empty');
-  for (const name of ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances', '012_playground', '013_production_gateway', '014_model_test_kind', '015_key_usage_index']) {
+  for (const name of ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances', '012_playground', '013_production_gateway', '014_model_test_kind', '015_key_usage_index', '016_responses_routing']) {
     await database.query(await readFile(`db/migrations/${name}.sql`, 'utf8'));
   }
   const mail: string[] = [];
