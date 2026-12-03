@@ -101,7 +101,7 @@ test('owner sees and saves the top-up rate with a single flight', async ({ page 
   await page.getByRole('button', { name: 'Save rate' }).click();
   await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   expect(posts).toBe(1);
-  expect(body).toEqual({ idrPerMillionTokens: 15000 });
+  expect(body).toEqual({ tier: 'regular', idrPerMillionTokens: 15000 });
   release();
   await expect(page.getByText('Rate saved.')).toBeVisible();
 });

@@ -186,7 +186,7 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
     }
 
     const result = await options.database.query(
-      `SELECT o.id, o.user_id, u.email, o.amount_idr, o.unique_code_idr, o.credits, o.created_at, o.expires_at,
+      `SELECT o.id, o.user_id, u.email, o.amount_idr, o.unique_code_idr, o.credits, o.tier, o.created_at, o.expires_at,
               c.claimed_at, c.payer_reference, COALESCE(c.review_required, false) AS review_required
          FROM payment_order o
          JOIN "user" u ON u.id = o.user_id
@@ -202,6 +202,7 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
     return {
       items: rows.map(row => ({
         orderId: row.id as string,
+        tier: row.tier as string,
         reference: orderReference(row.id as string),
         userId: row.user_id as string,
         email: row.email as string,
@@ -241,9 +242,9 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
       // same reference serialize instead of surfacing a raw constraint error.
       if (transaction) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`manual-shopeepay:transaction:${transaction.normalized}`]);
       const order = (await client.query(
-        'SELECT id, user_id, provider, amount_idr, credits, status FROM payment_order WHERE id = $1 FOR UPDATE',
+        'SELECT id, user_id, provider, amount_idr, credits, status, tier FROM payment_order WHERE id = $1 FOR UPDATE',
         [request.params.id],
-      )).rows[0] as { id: string; user_id: string; provider: string; amount_idr: string; credits: string; status: string } | undefined;
+      )).rows[0] as { id: string; user_id: string; provider: string; amount_idr: string; credits: string; status: string; tier: string } | undefined;
       if (!order || order.provider !== provider) {
         await rollback(client);
         return reply.code(404).send({ error: 'Order not found' });
@@ -278,12 +279,13 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
         }
       }
 
-      const balanceResult = await client.query('SELECT credits FROM customer_balance WHERE user_id = $1 FOR UPDATE', [order.user_id]);
+      if (order.tier === 'regular') await client.query('SELECT credits FROM customer_balance WHERE user_id = $1 FOR UPDATE', [order.user_id]);
+      const balanceResult = await client.query('SELECT credits FROM customer_tier_balance WHERE user_id = $1 AND tier = $2 FOR UPDATE', [order.user_id, order.tier]);
       if (!balanceResult.rowCount) throw new Error('Account not found');
       const available = BigInt(balanceResult.rows[0].credits);
       const holds = BigInt((await client.query(
-        "SELECT COALESCE(SUM(hold_amount::numeric), 0)::text AS amount FROM billing_reservation WHERE user_id = $1 AND status = 'held' AND tier = 'regular'",
-        [order.user_id],
+        "SELECT COALESCE(SUM(hold_amount::numeric), 0)::text AS amount FROM billing_reservation WHERE user_id = $1 AND status = 'held' AND tier = $2",
+        [order.user_id, order.tier],
       )).rows[0].amount);
       const credits = BigInt(order.credits);
       if (available < 0n || holds < 0n || credits <= 0n || available + holds + credits > MAX_UNITS) {
@@ -302,10 +304,9 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
       }
 
       const ledgerId = randomUUID();
-      await client.query("INSERT INTO billing_ledger (id, user_id, amount, kind) VALUES ($1, $2, $3, 'funding')", [ledgerId, order.user_id, credits.toString()]);
-      const updatedBalance = await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [credits.toString(), order.user_id]);
-      await client.query("UPDATE customer_tier_balance SET credits = credits + $1 WHERE user_id = $2 AND tier = 'regular'", [credits.toString(), order.user_id]);
-      if (!updatedBalance.rowCount) throw new Error('Account not found');
+      await client.query("INSERT INTO billing_ledger (id, user_id, amount, kind, tier) VALUES ($1, $2, $3, 'funding', $4)", [ledgerId, order.user_id, credits.toString(), order.tier]);
+      await client.query('UPDATE customer_tier_balance SET credits = credits + $1 WHERE user_id = $2 AND tier = $3', [credits.toString(), order.user_id, order.tier]);
+      if (order.tier === 'regular') await client.query('UPDATE customer_balance SET credits = credits + $1 WHERE user_id = $2', [credits.toString(), order.user_id]);
       const markedApproved = await client.query(
         `UPDATE payment_manual_claim
             SET status = 'approved', transaction_ref = $2, transaction_ref_normalized = $3,

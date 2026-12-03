@@ -10,9 +10,9 @@ export type Session = { user: { id: string; email: string }; session?: { expires
 export type Key = { id: string; created_at: string; revoked_at: string | null };
 export type Call = { requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
 export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired';
-export type Order = { id: string; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
+export type Order = { tier?: Tier; id: string; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
 export type Page<T> = { items: T[]; nextCursor: string | null };
-export type OwnerPaymentOrder = { orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
+export type OwnerPaymentOrder = { tier?: Tier; orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
 export type OwnerPaymentOrders = { items: OwnerPaymentOrder[]; nextCursor?: string | null };
 
 export class ApiError extends Error {
@@ -76,17 +76,17 @@ export const api = {
   setPrice: (model: string, multiplier: string) => request<{ version: string; effectiveAt: string }>('/api/owner/prices', 'POST', { model, multiplier }),
   merchantQris: () => request<{ current: (MerchantQrisEntry & { payload: string }) | null; history: MerchantQrisEntry[]; usingDemo: boolean }>('/api/owner/merchant-qris'),
   setMerchantQris: (payload: string) => request<{ version: string; merchantName: string; effectiveAt: string }>('/api/owner/merchant-qris', 'POST', { payload }),
-  topupRate: () => request<{ current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),
-  setTopupRate: (idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { idrPerMillionTokens }),
+  topupRate: () => request<{ tiers: Record<Tier, { current: TopupRate | null; history: TopupRate[] }>; current: TopupRate | null; history: TopupRate[]; defaultIdrPerMillionTokens: number | null }>('/api/owner/topup-rate'),
+  setTopupRate: (idrPerMillionTokens: number) => request<{ version: string; effectiveAt: string }>('/api/owner/topup-rate', 'POST', { tier: 'regular', idrPerMillionTokens }),
   linkGoogle: () => request<{ url: string }>('/api/auth/link-social', 'POST', { provider: 'google', callbackURL: location.origin }),
   session: () => request<Session>('/api/auth/get-session'),
   auth: <T = unknown>(action: string, body: object) => request<T>(`/api/auth/${action}`, 'POST', body),
   keys: () => request<Key[]>('/api/keys'),
   createKey: () => request<{ id: string; key: string }>('/api/keys', 'POST', {}),
   revokeKey: (id: string) => request<void>(`/api/keys/${encodeURIComponent(id)}`, 'DELETE'),
-  balance: () => request<{ availableCredits: string }>('/api/balance'),
-  options: () => request<{ presetAmountsIdr: number[]; minAmountIdr: number; maxAmountIdr: number; tokensRate: { idrPerMillionTokens: number } | null }>('/api/payments/options'),
-  quote: (amountIdr: number) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr }),
+  balance: () => request<{ balances: Record<Tier, string>; availableCredits: string }>('/api/balance'),
+  options: () => request<{ presetAmountsIdr: number[]; minAmountIdr: number; maxAmountIdr: number; tokensRates: Record<Tier, { idrPerMillionTokens: number } | null>; tokensRate: { idrPerMillionTokens: number } | null }>('/api/payments/options'),
+  quote: (amountIdr: number, tier?: Tier) => request<{ quoteId: string; amountIdr: number; credits: string; expiresAt: string }>('/api/payments/quote', 'POST', { amountIdr, tier }),
   createOrder: (quoteId: string) => request<Order>('/api/payments/orders', 'POST', { quoteId }),
   order: (id: string) => request<Order>(`/api/payments/orders/${encodeURIComponent(id)}`),
   claimOrder: (id: string) => request<{claimId: string}>(`/api/payments/orders/${encodeURIComponent(id)}/claim`, 'POST', {}),

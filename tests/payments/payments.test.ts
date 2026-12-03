@@ -66,6 +66,79 @@ test('quotes, ownership and verified concurrent confirmations', async () => {
   } finally { await app.close(); }
 });
 
+test('automated premium confirmation credits only premium', async () => {
+  const app = Fastify();
+  const gateway: PaymentGateway = { provider: 'fixture', instructions: async () => 'qr', verify: async request => request.body as Awaited<ReturnType<PaymentGateway['verify']>> };
+  try {
+    await app.register(paymentRoutes, { database: setup, gateway, sessionUser: async () => 'b', baseURL: 'http://local', creditsPerIdr: 1000000n, minIdr: 1, maxIdr: 10, presets: [1] });
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, headers: { origin: 'http://local' }, payload });
+    const before = (await setup.query("SELECT tier, credits FROM customer_tier_balance WHERE user_id='b' ORDER BY tier")).rows;
+    const legacyBefore = (await setup.query("SELECT credits FROM customer_balance WHERE user_id='b'")).rows[0].credits;
+    const q = (await post('/api/payments/quote', { amountIdr: 1, tier: 'premium' })).json();
+    const order = (await post('/api/payments/orders', { quoteId: q.quoteId })).json();
+    assert.equal(order.tier, 'premium');
+    assert.equal((await post('/api/payments/confirmations', { provider: 'fixture', orderId: order.id, amountIdr: '1', currency: 'IDR' })).statusCode, 200);
+    const after = (await setup.query("SELECT tier, credits FROM customer_tier_balance WHERE user_id='b' ORDER BY tier")).rows;
+    assert.equal(BigInt(after[0].credits), BigInt(before[0].credits) + 1000000n);
+    assert.deepEqual(after.slice(1), before.slice(1));
+    assert.equal((await setup.query("SELECT credits FROM customer_balance WHERE user_id='b'")).rows[0].credits, legacyBefore);
+    assert.equal((await setup.query('SELECT l.tier FROM billing_ledger l JOIN payment_order o ON o.ledger_id=l.id WHERE o.id=$1', [order.id])).rows[0].tier, 'premium');
+  } finally { await app.close(); }
+});
+
+test('confirmation overflow is isolated by tier', async () => {
+  const app = Fastify();
+  const gateway: PaymentGateway = { provider: 'fixture', instructions: async () => 'qr', verify: async request => request.body as Awaited<ReturnType<PaymentGateway['verify']>> };
+  try {
+    await setup.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('tier-overflow','tier-overflow','tier-overflow@test.invalid',true)`);
+    await app.register(paymentRoutes, { database: setup, gateway, sessionUser: async () => 'tier-overflow', baseURL: 'http://local', creditsPerIdr: 1000000n, minIdr: 1, maxIdr: 10, presets: [1] });
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, headers: { origin: 'http://local' }, payload });
+    const fund = async (tier: string) => {
+      const quote = (await post('/api/payments/quote', { amountIdr: 1, tier })).json();
+      const order = (await post('/api/payments/orders', { quoteId: quote.quoteId })).json();
+      return post('/api/payments/confirmations', { provider: 'fixture', orderId: order.id, amountIdr: '1', currency: 'IDR' });
+    };
+    await setup.query("UPDATE customer_tier_balance SET credits=9223372036854775807 WHERE user_id='tier-overflow' AND tier='premium'");
+    assert.equal((await fund('regular')).statusCode, 200);
+    assert.equal((await fund('premium')).statusCode, 409);
+    await setup.query("UPDATE customer_tier_balance SET credits=0 WHERE user_id='tier-overflow' AND tier='premium'; UPDATE customer_tier_balance SET credits=9223372036854775807 WHERE user_id='tier-overflow' AND tier='regular'; UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='tier-overflow'");
+    assert.equal((await fund('premium')).statusCode, 200);
+    assert.equal((await fund('regular')).statusCode, 409);
+  } finally { await app.close(); }
+});
+
+test('premium payment headroom excludes regular holds but includes premium holds', async () => {
+  const db = setup;
+  const app = Fastify();
+  const { createBillingStore } = await import('../../apps/api/src/billing/store.js');
+  const gateway: PaymentGateway = { provider: 'fixture', instructions: async () => 'qr', verify: async request => request.body as Awaited<ReturnType<PaymentGateway['verify']>> };
+  try {
+    await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('premium-headroom','Headroom','premium-headroom@test.invalid',true);
+      UPDATE customer_balance SET credits=2000000 WHERE user_id='premium-headroom';
+      UPDATE customer_tier_balance SET credits=CASE tier WHEN 'premium' THEN 9223372036853775807 ELSE 2000000 END WHERE user_id='premium-headroom'`);
+    const store = createBillingStore(db);
+    await store.setPrice('premium-headroom-model', 1000000n, 'premium-headroom');
+    await store.reserve({ id: 'premium-headroom-premium', accountId: 'premium-headroom', model: 'premium-headroom-model', inputBound: 1n, outputBound: 0n, tier: 'premium' });
+    await store.reserve({ id: 'premium-headroom-regular', accountId: 'premium-headroom', model: 'premium-headroom-model', inputBound: 2n, outputBound: 0n, tier: 'regular' });
+    await app.register(paymentRoutes, { database: db, gateway, sessionUser: async () => 'premium-headroom', baseURL: 'http://local', creditsPerIdr: 1000000n, minIdr: 1, maxIdr: 10, presets: [1] });
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, headers: { origin: 'http://local' }, payload });
+    const createOrder = async () => {
+      const quote = (await post('/api/payments/quote', { amountIdr: 1, tier: 'premium' })).json();
+      return (await post('/api/payments/orders', { quoteId: quote.quoteId })).json();
+    };
+    const first = await createOrder();
+    const overflow = await createOrder();
+    const confirm = (orderId: string) => post('/api/payments/confirmations', { provider: 'fixture', orderId, amountIdr: '1', currency: 'IDR' });
+    assert.equal((await confirm(first.id)).statusCode, 200);
+    const fundingBefore = (await db.query("SELECT count(*) FROM billing_ledger WHERE user_id=$1 AND kind='funding'", ['premium-headroom'])).rows[0].count;
+    assert.equal((await confirm(overflow.id)).statusCode, 409);
+    const rejected = (await db.query('SELECT status, ledger_id FROM payment_order WHERE id=$1', [overflow.id])).rows[0];
+    assert.equal(rejected.status, 'pending');
+    assert.equal(rejected.ledger_id, null);
+    assert.equal((await db.query("SELECT count(*) FROM billing_ledger WHERE user_id=$1 AND kind='funding'", ['premium-headroom'])).rows[0].count, fundingBefore);
+  } finally { await app.close(); }
+});
+
 test('unconfigured gateway fails closed', async () => {
   const db = setup;
   const app = Fastify();

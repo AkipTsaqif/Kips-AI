@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { formatUnits, MAX_UNITS } from '../billing/fixed.js';
+import { TIERS, type Tier } from '../gateway/upstream.js';
 
 export type PaymentGateway = {
   provider: string;
@@ -50,29 +51,35 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
   const user = (request: FastifyRequest) => options.sessionUser(request);
   const origin = (request: FastifyRequest) => request.headers.origin === options.baseURL;
   const readOrder = `SELECT payment_order.*, EXISTS (SELECT 1 FROM payment_manual_claim c WHERE c.order_id=payment_order.id) AS claimed FROM payment_order`;
-  const present = (row: { id: string; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null; unique_code_idr?: number | null }) => {
+  const present = (row: { id: string; tier: Tier; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null; unique_code_idr?: number | null }) => {
     const status = row.status !== 'pending' ? row.status : row.claimed ? 'claimed' : row.expires_at <= now() ? 'expired' : 'pending';
     const uniqueCodeIdr = row.unique_code_idr ?? 0;
-    return { id: row.id, reference: orderReference(row.id), amountIdr: Number(row.amount_idr), uniqueCodeIdr, baseAmountIdr: Number(row.amount_idr) - uniqueCodeIdr, credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
+    return { id: row.id, tier: row.tier, reference: orderReference(row.id), amountIdr: Number(row.amount_idr), uniqueCodeIdr, baseAmountIdr: Number(row.amount_idr) - uniqueCodeIdr, credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
   };
   const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
   app.get('/api/payments/options', async () => {
-    const result = await database.query('SELECT idr_per_million_tokens FROM payment_topup_rate ORDER BY version DESC LIMIT 1');
-    const rate = result.rows[0] ? Number(result.rows[0].idr_per_million_tokens) : defaultTopupRate(options.creditsPerIdr);
-    return { presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr, tokensRate: rate === null ? null : { idrPerMillionTokens: rate } };
+    const result = await database.query('SELECT DISTINCT ON (tier) tier, idr_per_million_tokens FROM payment_topup_rate ORDER BY tier, version DESC');
+    const tokensRates = Object.fromEntries(TIERS.map(tier => {
+      const row = result.rows.find(row => row.tier === tier);
+      const rate = row ? Number(row.idr_per_million_tokens) : defaultTopupRate(options.creditsPerIdr);
+      return [tier, rate === null ? null : { idrPerMillionTokens: rate }];
+    }));
+    return { presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr, tokensRates, tokensRate: tokensRates.regular };
   });
-  app.post<{ Body: { amountIdr?: unknown } }>('/api/payments/quote', async (request, reply) => {
+  app.post<{ Body: { amountIdr?: unknown; tier?: unknown } }>('/api/payments/quote', async (request, reply) => {
     if (!origin(request)) return reply.code(403).send({ error: 'Invalid origin' });
     const account = await user(request);
     if (!account) return reply.code(401).send({ error: 'Verified session required' });
     const amount = request.body?.amountIdr;
     if (!validAmount(amount)) return reply.code(400).send({ error: 'Invalid amount' });
-    const rate = (await database.query('SELECT version, idr_per_million_tokens FROM payment_topup_rate ORDER BY version DESC LIMIT 1')).rows[0];
+    const tier = request.body?.tier === undefined ? 'regular' : request.body.tier;
+    if (!TIERS.includes(tier as Tier)) return reply.code(400).send({ error: 'Invalid tier' });
+    const rate = (await database.query('SELECT version, idr_per_million_tokens FROM payment_topup_rate WHERE tier=$1 ORDER BY version DESC LIMIT 1', [tier])).rows[0];
     const credits = rate ? (BigInt(amount) * 1_000_000n / BigInt(rate.idr_per_million_tokens)) * 1_000_000n : BigInt(amount) * options.creditsPerIdr;
     if (rate && credits === 0n) return reply.code(400).send({ error: 'Amount too small for the current rate' });
     if (credits > MAX_UNITS) return reply.code(400).send({ error: 'Invalid amount' });
     const id = randomUUID(), expires = new Date(now().getTime() + ttl);
-    await database.query('INSERT INTO payment_quote (id,user_id,amount_idr,credits,expires_at,topup_rate_version) VALUES ($1,$2,$3,$4,$5,$6)', [id, account, amount, credits.toString(), expires, rate?.version ?? null]);
+    await database.query('INSERT INTO payment_quote (id,user_id,amount_idr,credits,expires_at,topup_rate_version,tier) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, account, amount, credits.toString(), expires, rate?.version ?? null, tier]);
     return { quoteId: id, amountIdr: amount, credits: formatUnits(credits), expiresAt: expires.toISOString() };
   });
   app.post<{ Body: { quoteId?: unknown } }>('/api/payments/orders', async (request, reply) => {
@@ -104,8 +111,8 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       if (typeof payload !== 'string' || !payload.trim()) { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }
       const result = uniqueCode
-        ? await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload,unique_code_idr) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9) RETURNING *", [id, account, gateway.provider, payable, q.credits, q.id, q.expires_at, payload, uniqueCode])
-        : await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8) RETURNING *", [id, account, gateway.provider, q.amount_idr, q.credits, q.id, q.expires_at, payload]);
+        ? await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload,unique_code_idr,tier) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9,$10) RETURNING *", [id, account, gateway.provider, payable, q.credits, q.id, q.expires_at, payload, uniqueCode, q.tier])
+        : await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload,tier) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9) RETURNING *", [id, account, gateway.provider, q.amount_idr, q.credits, q.id, q.expires_at, payload, q.tier]);
       await client.query('COMMIT'); return reply.code(201).send(present(result.rows[0]));
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
   });
@@ -147,19 +154,19 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
         await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
       }
       if (row.status === 'pending') {
-        // P3 serializes all changes to available balance and holds on this row.
-        const balance = await client.query('SELECT credits FROM customer_balance WHERE user_id=$1 FOR UPDATE', [row.user_id]);
+        // Match the billing store's lock order for regular balances.
+        if (row.tier === 'regular') await client.query('SELECT credits FROM customer_balance WHERE user_id=$1 FOR UPDATE', [row.user_id]);
+        const balance = await client.query('SELECT credits FROM customer_tier_balance WHERE user_id=$1 AND tier=$2 FOR UPDATE', [row.user_id, row.tier]);
         if (!balance.rowCount) throw new Error('Account not found');
-        const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held' AND tier='regular'", [row.user_id]);
+        const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held' AND tier=$2", [row.user_id, row.tier]);
         if (BigInt(balance.rows[0].credits) + BigInt(holds.rows[0].amount) + BigInt(row.credits) > MAX_UNITS) {
           await recordReconciliation(client, confirmation, 'balance_overflow');
           await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
         }
         const ledgerId = randomUUID();
-        await client.query("INSERT INTO billing_ledger (id,user_id,amount,kind) VALUES ($1,$2,$3,'funding')", [ledgerId, row.user_id, row.credits]);
-        const updated = await client.query('UPDATE customer_balance SET credits=credits+$1 WHERE user_id=$2', [row.credits, row.user_id]);
-      await client.query("UPDATE customer_tier_balance SET credits=credits+$1 WHERE user_id=$2 AND tier='regular'", [row.credits, row.user_id]);
-        if (!updated.rowCount) throw new Error('Account not found');
+        await client.query("INSERT INTO billing_ledger (id,user_id,amount,kind,tier) VALUES ($1,$2,$3,'funding',$4)", [ledgerId, row.user_id, row.credits, row.tier]);
+        await client.query('UPDATE customer_tier_balance SET credits=credits+$1 WHERE user_id=$2 AND tier=$3', [row.credits, row.user_id, row.tier]);
+        if (row.tier === 'regular') await client.query('UPDATE customer_balance SET credits=credits+$1 WHERE user_id=$2', [row.credits, row.user_id]);
         await client.query("UPDATE payment_order SET status='paid',ledger_id=$1 WHERE id=$2", [ledgerId, row.id]);
       }
       await client.query('COMMIT'); return { status: 'paid' };

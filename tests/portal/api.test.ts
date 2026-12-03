@@ -70,7 +70,7 @@ test('top-up rate endpoints use the owner contracts', async () => {
   globalThis.fetch = async (input, init) => { requests.push({ url: String(input), init }); return Response.json({}); };
   await api.topupRate(); await api.setTopupRate(15000); await api.options();
   assert.deepEqual(requests.map(r => [r.url, r.init?.method]), [['/api/owner/topup-rate', 'GET'], ['/api/owner/topup-rate', 'POST'], ['/api/payments/options', 'GET']]);
-  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { idrPerMillionTokens: 15000 });
+  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { tier: 'regular', idrPerMillionTokens: 15000 });
 });
 
 test('merchant QRIS endpoints use the owner contracts', async () => {

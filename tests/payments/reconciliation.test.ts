@@ -82,7 +82,7 @@ test('late and overflow retries each leave a single review case and no funding',
     const quote = (await post('quote', { amountIdr: 1 })).json();
     const order = (await post('orders', { quoteId: quote.quoteId })).json();
     const event = { provider: 'fixture', orderId: order.id, amountIdr: '1', currency: 'IDR' };
-    await db.query("UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='a'");
+    await db.query("UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='a'; UPDATE customer_tier_balance SET credits=9223372036854775807 WHERE user_id='a' AND tier='regular'");
     for (const reason of ['balance_overflow', 'late']) {
       if (reason === 'late') time = Date.parse(order.expiresAt) + 1;
       const deliveries = await Promise.all(Array.from({length: 4}, () => post('confirmations', event)));

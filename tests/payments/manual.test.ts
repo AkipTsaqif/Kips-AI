@@ -16,14 +16,14 @@ before(async () => {
 
 after(async () => { await db?.end(); });
 
-async function createOrder(id: string, userId: string, amountIdr = 10, options: { expiresAt?: Date; createdAt?: Date; uniqueCode?: number } = {}) {
+async function createOrder(id: string, userId: string, amountIdr = 10, options: { expiresAt?: Date; createdAt?: Date; uniqueCode?: number; tier?: string } = {}) {
   const quoteId = randomUUID();
   const expiresAt = options.expiresAt ?? new Date(Date.now() + 60_000);
-  await db.query('INSERT INTO payment_quote (id, user_id, amount_idr, credits, expires_at) VALUES ($1, $2, $3, $4, $5)', [quoteId, userId, amountIdr, amountIdr * 1_000_000, expiresAt]);
+  await db.query('INSERT INTO payment_quote (id, user_id, amount_idr, credits, expires_at, tier) VALUES ($1, $2, $3, $4, $5, $6)', [quoteId, userId, amountIdr, amountIdr * 1_000_000, expiresAt, options.tier ?? 'regular']);
   await db.query(
-    `INSERT INTO payment_order (id, user_id, provider, amount_idr, credits, currency, quote_id, expires_at, qris_payload, unique_code_idr, created_at)
-     VALUES ($1, $2, 'shopeepay-manual', $3, $4, 'IDR', $5, $6, NULL, $7, COALESCE($8, clock_timestamp()))`,
-    [id, userId, amountIdr + (options.uniqueCode ?? 0), amountIdr * 1_000_000, quoteId, expiresAt, options.uniqueCode ?? 0, options.createdAt ?? null],
+    `INSERT INTO payment_order (id, user_id, provider, amount_idr, credits, currency, quote_id, expires_at, qris_payload, unique_code_idr, created_at, tier)
+     VALUES ($1, $2, 'shopeepay-manual', $3, $4, 'IDR', $5, $6, NULL, $7, COALESCE($8, clock_timestamp()), $9)`,
+    [id, userId, amountIdr + (options.uniqueCode ?? 0), amountIdr * 1_000_000, quoteId, expiresAt, options.uniqueCode ?? 0, options.createdAt ?? null, options.tier ?? 'regular'],
   );
 }
 
@@ -196,10 +196,54 @@ test('manual regular payment headroom excludes premium holds but includes regula
     await store.setPrice('manual-headroom-model', 1000000n, 'owner');
     await store.reserve({ id:'manual-premium', accountId:'manual-headroom', model:'manual-headroom-model', inputBound:1n, outputBound:0n, tier:'premium' });
     await store.reserve({ id:'manual-regular', accountId:'manual-headroom', model:'manual-headroom-model', inputBound:1n, outputBound:0n });
-    const first = randomUUID(), second = randomUUID();
+    const first = randomUUID(), second = randomUUID(), premium = randomUUID();
     await createOrder(first, 'manual-headroom', 1);
     await createOrder(second, 'manual-headroom', 1);
-    assert.equal((await post(`/api/owner/payments/orders/${first}/approve`, {amountIdr:1}, 'owner')).statusCode, 200);
-    assert.equal((await post(`/api/owner/payments/orders/${second}/approve`, {amountIdr:1}, 'owner')).statusCode, 409);
+    await createOrder(premium, 'manual-headroom', 1, { tier: 'premium' });
+    assert.equal((await post(`/api/owner/payments/orders/${first}/approve`, { amountIdr: 1 }, 'owner')).statusCode, 200);
+    const rejected = await post(`/api/owner/payments/orders/${second}/approve`, { amountIdr: 1 }, 'owner');
+    assert.equal(rejected.statusCode, 409);
+    assert.equal(rejected.json().error, 'balance_overflow');
+    assert.equal((await post(`/api/owner/payments/orders/${premium}/approve`, { amountIdr: 1 }, 'owner')).statusCode, 200);
+  } finally { await app.close(); }
+});
+
+test('manual premium payment headroom excludes regular holds but includes premium holds', async () => {
+  const { app, post } = routes();
+  const { createBillingStore } = await import('../../apps/api/src/billing/store.js');
+  try {
+    await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('manual-premium-headroom','Headroom','manual-premium-headroom@test.invalid',true);
+      UPDATE customer_balance SET credits=2000000 WHERE user_id='manual-premium-headroom';
+      UPDATE customer_tier_balance SET credits=CASE tier WHEN 'premium' THEN 9223372036853775807 ELSE 2000000 END WHERE user_id='manual-premium-headroom'`);
+    const store = createBillingStore(db);
+    await store.setPrice('manual-premium-headroom-model', 1000000n, 'owner');
+    await store.reserve({ id: 'manual-premium-headroom-premium', accountId: 'manual-premium-headroom', model: 'manual-premium-headroom-model', inputBound: 1n, outputBound: 0n, tier: 'premium' });
+    await store.reserve({ id: 'manual-premium-headroom-regular', accountId: 'manual-premium-headroom', model: 'manual-premium-headroom-model', inputBound: 1n, outputBound: 0n, tier: 'regular' });
+    const first = randomUUID(), overflow = randomUUID(), regular = randomUUID();
+    await createOrder(first, 'manual-premium-headroom', 1, { tier: 'premium' });
+    await createOrder(overflow, 'manual-premium-headroom', 1, { tier: 'premium' });
+    await createOrder(regular, 'manual-premium-headroom', 1);
+    assert.equal((await post(`/api/owner/payments/orders/${first}/approve`, { amountIdr: 1 }, 'owner')).statusCode, 200);
+    const rejected = await post(`/api/owner/payments/orders/${overflow}/approve`, { amountIdr: 1 }, 'owner');
+    assert.equal(rejected.statusCode, 409);
+    assert.equal(rejected.json().error, 'balance_overflow');
+    assert.equal((await post(`/api/owner/payments/orders/${regular}/approve`, { amountIdr: 1 }, 'owner')).statusCode, 200);
+  } finally { await app.close(); }
+});
+
+test('premium approval credits only premium and records its tier', async () => {
+  const { app, post, get } = routes();
+  const id = randomUUID();
+  await createOrder(id, 'b', 10, { tier: 'premium' });
+  try {
+    const regular = await credits('b');
+    const regularTier = (await db.query("SELECT credits FROM customer_tier_balance WHERE user_id='b' AND tier='regular'")).rows[0].credits;
+    const before = BigInt((await db.query("SELECT credits FROM customer_tier_balance WHERE user_id='b' AND tier='premium'")).rows[0].credits);
+    assert.equal((await get('/api/owner/payments/orders', 'owner')).json().items.find((x: { orderId: string }) => x.orderId === id).tier, 'premium');
+    assert.equal((await post(`/api/owner/payments/orders/${id}/approve`, { amountIdr: 10 }, 'owner')).statusCode, 200);
+    assert.equal(await credits('b'), regular);
+    assert.equal((await db.query("SELECT credits FROM customer_tier_balance WHERE user_id='b' AND tier='regular'")).rows[0].credits, regularTier);
+    assert.equal(BigInt((await db.query("SELECT credits FROM customer_tier_balance WHERE user_id='b' AND tier='premium'")).rows[0].credits), before + 10000000n);
+    assert.equal((await db.query('SELECT l.tier FROM billing_ledger l JOIN payment_order o ON o.ledger_id=l.id WHERE o.id=$1', [id])).rows[0].tier, 'premium');
   } finally { await app.close(); }
 });

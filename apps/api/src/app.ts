@@ -229,8 +229,9 @@ export function createApp(options: CreateAppOptions) {
   });
   app.get('/api/balance', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async request => {
     const current = (await session(request))!;
-    const result = await database.query('SELECT credits FROM customer_balance WHERE user_id = $1', [current.user.id]);
-    return { availableCredits: formatUnits(BigInt(result.rows[0].credits)) };
+    const result = await database.query('SELECT tier, credits FROM customer_tier_balance WHERE user_id = $1', [current.user.id]);
+    const balances = Object.fromEntries(result.rows.map(row => [row.tier, formatUnits(BigInt(row.credits))]));
+    return { balances, availableCredits: balances.regular };
   });
   app.get<{ Querystring: { cursor?: string; limit?: string } }>('/api/history/calls', { preHandler: [requireReadOrigin, requireVerifiedSession] }, async (request, reply) => {
     const current = (await session(request))!;
@@ -268,14 +269,17 @@ export function createApp(options: CreateAppOptions) {
   });
   app.get('/api/owner/topup-rate', { preHandler: requireOwner }, async () => {
     const result = await database.query('SELECT * FROM payment_topup_rate ORDER BY version DESC');
-    const history = result.rows.map(row => ({ version: row.version as string, idrPerMillionTokens: Number(row.idr_per_million_tokens), ownerAccountId: row.owner_id as string, effectiveAt: row.effective_at as Date }));
-    return { current: history[0] ?? null, history, defaultIdrPerMillionTokens: options.payments ? defaultTopupRate(options.payments.creditsPerIdr) : null };
+    const tiers = Object.fromEntries(TIERS.map(tier => {
+      const history = result.rows.filter(row => row.tier === tier).map(row => ({ version: row.version as string, idrPerMillionTokens: Number(row.idr_per_million_tokens), ownerAccountId: row.owner_id as string, effectiveAt: row.effective_at as Date }));
+      return [tier, { current: history[0] ?? null, history }];
+    }));
+    return { tiers, ...tiers.regular, defaultIdrPerMillionTokens: options.payments ? defaultTopupRate(options.payments.creditsPerIdr) : null };
   });
-  app.post<{ Body: { idrPerMillionTokens: number } }>('/api/owner/topup-rate', {
+  app.post<{ Body: { tier: Tier; idrPerMillionTokens: number } }>('/api/owner/topup-rate', {
     preHandler: [requireOrigin, requireOwner],
-    schema: { body: { type: 'object', additionalProperties: false, required: ['idrPerMillionTokens'], properties: { idrPerMillionTokens: { type: 'integer', minimum: 1, maximum: 1000000000 } } } },
+    schema: { body: { type: 'object', additionalProperties: false, required: ['tier', 'idrPerMillionTokens'], properties: { tier: tierSchema, idrPerMillionTokens: { type: 'integer', minimum: 1, maximum: 1000000000 } } } },
   }, async (request, reply) => {
-    const result = await database.query('INSERT INTO payment_topup_rate (idr_per_million_tokens,owner_id) VALUES ($1,$2) RETURNING version,effective_at', [request.body.idrPerMillionTokens, options.ownerAccountId!]);
+    const result = await database.query('INSERT INTO payment_topup_rate (idr_per_million_tokens,owner_id,tier) VALUES ($1,$2,$3) RETURNING version,effective_at', [request.body.idrPerMillionTokens, options.ownerAccountId!, request.body.tier]);
     return reply.code(201).send({ version: result.rows[0].version, effectiveAt: result.rows[0].effective_at });
   });
   app.get('/api/owner/prices', { preHandler: requireOwner }, async () => {
