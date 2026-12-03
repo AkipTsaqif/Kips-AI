@@ -99,6 +99,7 @@ before(async () => {
     '012_playground.sql',
     '013_production_gateway.sql',
     '014_model_test_kind.sql',
+    '015_key_usage_index.sql',
   ]) {
     await database.query(await readFile(`db/migrations/${file}`, 'utf8'));
   }

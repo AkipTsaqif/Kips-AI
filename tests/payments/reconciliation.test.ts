@@ -25,6 +25,7 @@ before(async () => {
   await db.query(await readFile('db/migrations/012_playground.sql', 'utf8'));
   await db.query(await readFile('db/migrations/013_production_gateway.sql', 'utf8'));
   await db.query(await readFile('db/migrations/014_model_test_kind.sql', 'utf8'));
+  await db.query(await readFile('db/migrations/015_key_usage_index.sql', 'utf8'));
   await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true)`);
 });
 
