@@ -39,6 +39,41 @@ function cloneAlerts() {
   return alerts.map(alert => ({ ...alert, payload: { ...alert.payload } }));
 }
 
+test('owner saves alert settings and cannot save a negative threshold', async ({ page }) => {
+  const defaults = { overageSpikeTokens: 100000, overageAlertsEnabled: true, negativeBalanceAlertsEnabled: true };
+  const posts: unknown[] = [];
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: session });
+    if (path === '/api/account') return route.fulfill({ json: ownerAccount() });
+    if (path === '/api/owner/alerts') return route.fulfill({ json: { alerts: [] } });
+    if (path === '/api/owner/alert-settings') {
+      if (request.method() === 'POST') {
+        posts.push(request.postDataJSON());
+        return route.fulfill({ status: 201, json: { current: request.postDataJSON() } });
+      }
+      return route.fulfill({ json: { current: null, defaults } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/alerts');
+  const threshold = page.getByLabel('Overage alert threshold (tokens charged)');
+  await expect(threshold).toHaveValue('100000');
+  await expect(page.getByLabel('Large overage alerts')).toBeChecked();
+  await expect(page.getByLabel('Negative balance alerts')).toBeChecked();
+  await page.getByLabel('Large overage alerts').uncheck();
+  await page.getByLabel('Negative balance alerts').uncheck();
+  await threshold.fill('250');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Alert settings saved.')).toBeVisible();
+  expect(posts).toEqual([{ overageSpikeTokens: 250, overageAlertsEnabled: false, negativeBalanceAlertsEnabled: false }]);
+  await threshold.fill('-1');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Enter a whole number from 0 to 1000000000000.')).toBeVisible();
+  expect(posts).toHaveLength(1);
+});
+
 test('owner reviews, acknowledges, and filters alerts', async ({ page }) => {
   const state = cloneAlerts();
   const requests: { method: string; path: string }[] = [];
