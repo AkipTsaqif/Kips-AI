@@ -76,6 +76,15 @@ after(async () => {
   await db.end();
 });
 
+test('reservation retries reject changed parameters', async () => {
+  const original = call('retry-conflict', accounts.request);
+  await store.reserveCall(original);
+  for (const change of [{ endpoint: 'embeddings' }, { source: 'playground' }, { apiKeyId: 'different' }, { holdInput: 2n }, { holdOutput: 2n }, { inputBound: 2n }, { outputBound: 2n }] as Partial<MeteredCall>[]) {
+    await assert.rejects(store.reserveCall({ ...original, ...change }), /Reservation id conflict/);
+  }
+  await store.releaseCall(original.id, original.accountId);
+});
+
 test('request-sized holds use the request estimate instead of the tier bounds', async () => {
   const reservation = await store.reserveCall(call('request-sized-hold', accounts.request, {
     holdInput: 3n,

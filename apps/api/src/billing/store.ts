@@ -87,7 +87,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       const existing = await client.query('SELECT * FROM billing_reservation WHERE id = $1', [call.id]);
       if (existing.rowCount) {
         const row = existing.rows[0];
-        if (row.user_id !== call.accountId || row.tier !== call.tier || row.model !== call.model) throw new Error('Reservation id conflict');
+        if (row.user_id !== call.accountId || row.tier !== call.tier || row.model !== call.model || row.endpoint !== call.endpoint || row.source !== call.source || row.api_key_id !== (call.apiKeyId ?? null) || BigInt(row.hold_input) !== call.holdInput || BigInt(row.hold_output) !== call.holdOutput || BigInt(row.input_bound) !== call.inputBound || BigInt(row.output_bound) !== call.outputBound) throw new Error('Reservation id conflict');
         if (row.status !== 'held') throw new Error('Reservation already terminal');
         return { id: row.id as string, multiplier: BigInt(row.multiplier), hold: BigInt(row.hold_amount) };
       }
