@@ -40,6 +40,7 @@ export type CreateAppOptions = {
   // Without it the owner Models page is disabled and the fixture/env route is used.
   upstreamSecret?: string;
   upstreamFetch?: typeof fetch;
+  onDegraded?: (model: string, tier: Tier, failures: number, error: string) => Promise<unknown>;
 };
 
 // Which upstream serves a customer request: a fixed env OmniRoute model, the
@@ -60,6 +61,7 @@ export type AppContext = {
   fixtureInputBound: bigint;
   fixtureOutputBound: bigint;
   modelRoute(): Promise<Map<string, ModelRoute>>;
+  onDegraded?: CreateAppOptions['onDegraded'];
   fenceAlive(): boolean;
   generation(): string | undefined;
   activeControllers: Set<AbortController>;
@@ -163,6 +165,7 @@ export function createAppContext(options: CreateAppOptions): AppContext {
     fixtureInputBound,
     fixtureOutputBound,
     modelRoute,
+    onDegraded: options.onDegraded,
     fenceAlive: () => fenceIsAlive,
     generation: () => generationValue,
     activeControllers,

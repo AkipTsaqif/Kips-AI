@@ -6,6 +6,7 @@ import { createLogMailer, createSmtpMailer, type TemplateMailer } from './auth/m
 import { loadConfig } from './config.js';
 import { runMigrations } from './migrate.js';
 import { createAlertService } from './notify/alerts.js';
+import { createAlertTriggers } from './notify/triggers.js';
 import { registerPortalStatic } from './static.js';
 import type { Mailer } from './auth/auth.js';
 import type { Pool } from 'pg';
@@ -138,12 +139,15 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
       mailer,
     );
     const ownerAccountId = () => ownerId;
+    alerts = createAlertService({ database, telegram: config.telegram });
+    const triggers = createAlertTriggers(alerts);
     const appOptions = {
       auth,
       database,
       baseURL: config.publicURL,
       ownerAccountId,
       upstreamSecret: config.upstreamSecret,
+      onDegraded: triggers.onModelDegraded,
       payments: {
         ...config.payments,
         manualShopeePay: { staticPayload: config.fallbackQris ?? null },
@@ -212,7 +216,6 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
       ownerTimer.unref();
     }
 
-    alerts = createAlertService({ database, telegram: config.telegram });
     if (config.telegram) alerts.start();
 
     const address = await app.listen({ host: config.host, port: config.port });

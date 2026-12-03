@@ -99,7 +99,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
   let reserved = false, terminal = false;
   let upstream: UpstreamResponse | undefined;
   let upstreamCalled = false, healthError: string | undefined;
-  const health = createModelHealth(ctx.database);
+  const health = createModelHealth(ctx.database, { onDegraded: ctx.onDegraded });
   let ttft: number | undefined, finishReason: string | undefined, nativeFinishReason: string | undefined;
   const stats = (errorCode?: string): RequestStats => ({ latencyMs: Date.now() - started, ttftMs: ttft, streamed: !!stream, cancelled: disconnected, finishReason, nativeFinishReason, errorCode });
   const release = async (code: string) => {
