@@ -8,13 +8,13 @@ const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
 test('migration runner applies migrations once, adopts rehearsal, and refuses unknown databases', async () => {
   try {
     await runMigrations(pool);
-    assert.equal((await pool.query('SELECT * FROM schema_migrations')).rowCount, 16);
+    assert.equal((await pool.query('SELECT * FROM schema_migrations')).rowCount, 17);
     await runMigrations(pool);
-    assert.equal((await pool.query('SELECT * FROM schema_migrations')).rowCount, 16);
+    assert.equal((await pool.query('SELECT * FROM schema_migrations')).rowCount, 17);
     await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
     await prepare(pool);
     await runMigrations(pool);
-    assert.equal((await pool.query('SELECT * FROM schema_migrations')).rowCount, 16);
+    assert.equal((await pool.query('SELECT * FROM schema_migrations')).rowCount, 17);
     await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public; CREATE TABLE unknown_table(id int)');
     await assert.rejects(runMigrations(pool), /non-empty database/);
   } finally { await pool.end(); }
