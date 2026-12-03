@@ -102,5 +102,5 @@ export function createApp(options: CreateAppOptions) {
   registerEmbeddings(app, ctx);
   registerMessages(app, ctx);
   registerResponses(app, ctx);
-  return app;
+  return Object.assign(app, { fenceAlive: () => ctx.fenceAlive() });
 }

@@ -179,7 +179,7 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
 
     app.get('/healthz', async () => ({ status: 'ok' }));
     app.get('/readyz', async (_request, reply) => {
-      if (!applicationReady) return reply.code(503).send({ status: 'not_ready' });
+      if (!applicationReady || !app?.fenceAlive()) return reply.code(503).send({ status: 'not_ready' });
       try {
         await database.query('SELECT 1');
         return { status: 'ok' };
@@ -220,6 +220,7 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
 
     const close = async () => {
       if (closePromise) return closePromise;
+      applicationReady = false;
       closePromise = (async () => {
         if (ownerTimer) clearInterval(ownerTimer);
         ownerTimer = undefined;
