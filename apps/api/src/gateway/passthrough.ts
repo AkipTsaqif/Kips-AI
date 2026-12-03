@@ -7,6 +7,7 @@ import { EstimateError, estimateEmbeddingsHold, estimateMessagesHold, estimateRe
 import { DEFAULT_UPSTREAM_SETTINGS } from './upstream.js';
 import { normalizeBaseURL } from './omniroute.js';
 import { writeSse } from './sse.js';
+import { createModelHealth } from './health.js';
 
 export type Endpoint = 'embeddings' | 'messages' | 'responses';
 type Obj = Record<string, any>;
@@ -65,6 +66,15 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   const controller = new AbortController(); ctx.activeControllers.add(controller);
   const onClose = () => { if (!reply.raw.writableEnded) controller.abort(); };
   reply.raw.once('close', onClose);
+  const started = Date.now();
+  let ttft: number | undefined, finishReason: string | undefined, healthError: string | undefined;
+  let upstreamCalled = false;
+  let upstreamHeaders: Headers | undefined;
+  const stats = (errorCode?: string) => ({ latencyMs: Date.now() - started, ttftMs: ttft, streamed: body.stream === true, cancelled: controller.signal.aborted && !timedOut, finishReason, errorCode });
+  const withMetadata = (usage: UsageReport, raw: unknown): UsageReport => {
+    const cost = upstreamHeaders?.get('x-omniroute-response-cost');
+    return { ...usage, estimated: obj(raw).estimated === true, upstreamRequestId: upstreamHeaders?.get('x-omniroute-request-id'), upstreamProvider: upstreamHeaders?.get('x-omniroute-provider'), upstreamCostUsd: cost && /^\d{1,10}(?:\.\d{1,10})?$/.test(cost) ? cost : null };
+  };
   let reservation: string | undefined;
   let terminal = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -99,8 +109,11 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     if (mode === 'create' || mode === 'count') headers['content-type'] = 'application/json';
     timeout = setTimeout(expire, settings.timeoutTotalMs ?? 900000);
     armPhase(settings.timeoutFirstTokenMs ?? 120000);
+    upstreamCalled = true;
     const response = await (ctx.options.upstreamFetch ?? fetch)(`${normalizeBaseURL(settings.baseURL, settings.allowInsecureHttp === true || settings.trustedPrivateHttp === true)}/${path}`, { method: mode === 'get' ? 'GET' : mode === 'delete' ? 'DELETE' : 'POST', headers, ...(mode === 'create' || mode === 'count' ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: 'error' });
+    upstreamHeaders = response.headers;
     if (!response.ok) {
+      if (response.status >= 500 || response.status === 429 || response.status === 408) healthError = 'upstream_error';
       const status = [400, 404, 413, 422, 429].includes(response.status) ? response.status : 502;
       if (status === 429 && response.headers.get('retry-after')) reply.header('Retry-After', response.headers.get('retry-after')!);
       await response.body?.cancel();
@@ -113,7 +126,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       const decoder = new TextDecoder(); let pending = ''; let inputUsage: Obj = {}; let final: UsageReport | null = null; let failed = false; let completed = false;
       while (true) {
         const chunk = await reader.read(); if (chunk.done) break;
-        if (chunk.value.byteLength) armPhase(settings.timeoutIdleMs ?? 90000);
+        if (chunk.value.byteLength) { ttft ??= Date.now() - started; armPhase(settings.timeoutIdleMs ?? 90000); }
         if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
         pending += decoder.decode(chunk.value, { stream: true });
         if (Buffer.byteLength(pending) > 4 * 1024 * 1024) { controller.abort(); throw new Error('stream buffer exceeds size limit'); }
@@ -127,12 +140,12 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
           else if (event && event !== 'ping') failed = true;
           if (endpoint === 'messages') {
             if (event === 'message_start') inputUsage = obj(obj(parsed.message).usage);
-            if (event === 'message_delta') final = usageFor('messages', { ...inputUsage, ...obj(parsed.usage) });
+            if (event === 'message_delta') { const raw = { ...inputUsage, ...obj(parsed.usage) }; const usage = usageFor('messages', raw); if (usage) final = withMetadata(usage, raw); finishReason = obj(parsed.delta).stop_reason ?? finishReason; }
             if (event === 'message_stop') completed = true;
             if (event === 'error' || parsed.type === 'error') failed = true;
           } else {
             if (event === 'response.created') await remember(ctx, obj(parsed.response).id, who.accountId, who.keyId, route.tier, reservation!);
-            if (event === 'response.completed') { completed = true; final = usageFor('responses', obj(parsed.response).usage); }
+            if (event === 'response.completed') { completed = true; const raw = obj(parsed.response).usage; const usage = usageFor('responses', raw); if (usage) final = withMetadata(usage, raw); finishReason = obj(parsed.response).status; }
             if (event === 'response.failed' || event === 'error' || parsed.type === 'response.failed' || parsed.type === 'error') failed = true;
           }
           if (!failed || event === 'response.failed') await writeSse(reply.raw, frame + boundary[0], controller.signal);
@@ -140,8 +153,8 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
         if (Buffer.byteLength(pending) > 1024 * 1024) { controller.abort(); throw new Error('stream event exceeds size limit'); }
       }
       if (pending.trim()) failed = true;
-      if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, { streamed: true }, controller.signal); terminal = true; }
-      if (!terminal && ctx.fenceAlive()) { await ctx.billing.releaseCall(reservation!, who.accountId, 'failed', { streamed: true, errorCode: failed ? 'upstream_error' : 'missing_usage' }); terminal = true; }
+      if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, stats(), controller.signal); terminal = true; }
+      if (!terminal && ctx.fenceAlive()) { healthError = failed ? 'upstream_error' : 'missing_usage'; await ctx.billing.releaseCall(reservation!, who.accountId, 'failed', stats(healthError)); terminal = true; }
       if (failed || !completed || !final) {
         const error = endpoint === 'messages' ? { type: 'error', error: { type: 'api_error', message: 'The upstream request failed.' } } : { type: 'error', code: 'upstream_error', message: 'The upstream request failed.' };
         reply.raw.write(`event: error\ndata: ${JSON.stringify(error)}\n\n`);
@@ -155,19 +168,21 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       const chunk = await reader.read(); if (chunk.done) break;
       size += chunk.value.byteLength;
       if (size > 16 * 1024 * 1024) { controller.abort(); throw new Error('response exceeds size limit'); }
-      if (chunk.value.byteLength) armPhase(settings.timeoutIdleMs ?? 90000);
+      if (chunk.value.byteLength) { ttft ??= Date.now() - started; armPhase(settings.timeoutIdleMs ?? 90000); }
       chunks.push(chunk.value);
     }
     const result = obj(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     if (mode === 'create') {
       const usage = usageFor(endpoint, result.usage);
-      if (!usage) return fail(reply, 502, 'missing_usage', 'Upstream did not report usage');
+      if (!usage) { healthError = 'missing_usage'; return fail(reply, 502, 'missing_usage', 'Upstream did not report usage'); }
+      finishReason = typeof result.stop_reason === 'string' ? result.stop_reason : typeof result.status === 'string' ? result.status : undefined;
       if (endpoint === 'responses') await remember(ctx, result.id, who.accountId, who.keyId, route.tier, reservation!);
       if (endpoint === 'embeddings') result.model = model;
-      await ctx.billing.settleUsage(reservation!, who.accountId, usage, { streamed: false }, controller.signal); terminal = true;
+      await ctx.billing.settleUsage(reservation!, who.accountId, withMetadata(usage, result.usage), stats(), controller.signal); terminal = true;
     }
     return reply.send(result);
   } catch (error) {
+    if (upstreamCalled && !(error instanceof BillingError) && !(error instanceof EstimateError) && (!controller.signal.aborted || timedOut)) healthError = timedOut ? 'upstream_timeout' : 'upstream_error';
     if (reply.raw.headersSent) {
       if (!reply.raw.destroyed && !reply.raw.writableEnded) {
         const event = endpoint === 'messages' ? { type: 'error', error: { type: timedOut ? 'timeout_error' : 'api_error', message: timedOut ? 'The upstream request timed out.' : 'The upstream request failed.' } } : { type: 'error', code: timedOut ? 'timeout' : 'upstream_error', message: timedOut ? 'The upstream request timed out.' : 'The upstream request failed.' };
@@ -181,7 +196,10 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   } finally {
     if (timeout) clearTimeout(timeout);
     if (phaseTimeout) clearTimeout(phaseTimeout);
-    if (reservation && !terminal && ctx.fenceAlive()) { try { await ctx.billing.releaseCall(reservation, who.accountId, controller.signal.aborted && !timedOut ? 'interrupted' : 'failed', { streamed, cancelled: controller.signal.aborted && !timedOut }); } catch { /* fence recovery handles outstanding holds */ } }
+    if (reservation && !terminal && ctx.fenceAlive()) { try { await ctx.billing.releaseCall(reservation, who.accountId, controller.signal.aborted && !timedOut ? 'interrupted' : 'failed', stats(healthError)); } catch { /* fence recovery handles outstanding holds */ } }
+    if (upstreamCalled && (!controller.signal.aborted || timedOut)) {
+      try { const health = createModelHealth(ctx.database, { onDegraded: ctx.onDegraded }); if (healthError) await health.recordFailure(model, route.tier, healthError); else await health.recordSuccess(model, route.tier); } catch (error) { request.log.error(error, 'Failed to record model health'); }
+    }
     controller.abort(); ctx.activeControllers.delete(controller); admission.release(); reply.raw.off('close', onClose);
   }
 }
