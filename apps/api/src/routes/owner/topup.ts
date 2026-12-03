@@ -16,7 +16,7 @@ export function registerOwnerTopup(app: FastifyInstance, ctx: AppContext) {
     preHandler: [ctx.requireOrigin, ctx.requireOwner],
     schema: { body: { type: 'object', additionalProperties: false, required: ['tier', 'idrPerMillionTokens'], properties: { tier: ctx.tierSchema, idrPerMillionTokens: { type: 'integer', minimum: 1, maximum: 1000000000 } } } },
   }, async (request, reply) => {
-    const result = await ctx.database.query('INSERT INTO payment_topup_rate (idr_per_million_tokens,owner_id,tier) VALUES ($1,$2,$3) RETURNING version,effective_at', [request.body.idrPerMillionTokens, ctx.options.ownerAccountId!, request.body.tier]);
+    const result = await ctx.database.query('INSERT INTO payment_topup_rate (idr_per_million_tokens,owner_id,tier) VALUES ($1,$2,$3) RETURNING version,effective_at', [request.body.idrPerMillionTokens, ctx.ownerId()!, request.body.tier]);
     return reply.code(201).send({ version: result.rows[0].version, effectiveAt: result.rows[0].effective_at });
   });
 }

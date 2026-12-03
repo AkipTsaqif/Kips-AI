@@ -15,18 +15,25 @@ export type CompletionRequest = {
   stream_options?: { include_usage?: boolean };
 };
 
-export type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'> & { manualShopeePay?: { staticPayload: string; demo?: boolean } };
+export type OwnerAccountId = string | (() => string | undefined);
+
+export type PaymentsConfig = Omit<import('./payments/routes.js').PaymentOptions, 'database' | 'sessionUser' | 'baseURL'> & { manualShopeePay?: { staticPayload?: string; demo?: boolean } };
 
 export type CreateAppOptions = {
   payments?: PaymentsConfig;
   auth: Auth;
   database: Pool;
   baseURL: string;
-  ownerAccountId?: string;
+  ownerAccountId?: OwnerAccountId;
   streamSource?: (outputCap: number, signal: AbortSignal) => AsyncGenerator<string>;
   limits?: GatewayLimits;
   finalUsage?: () => typeof usage | null;
   omniRoute?: OmniRouteConfig;
+  fastify?: {
+    trustProxy?: boolean | string | string[];
+    logger?: unknown;
+    bodyLimit?: number;
+  };
   // Server secret (>= 32 chars) that encrypts owner-entered OmniRoute keys.
   // Without it the owner Models page is disabled and the fixture/env route is used.
   upstreamSecret?: string;
@@ -59,6 +66,7 @@ export type AppContext = {
   requireReadOrigin(request: FastifyRequest, reply: FastifyReply): Promise<unknown>;
   requireVerifiedSession(request: FastifyRequest, reply: FastifyReply): Promise<unknown>;
   requireOwner(request: FastifyRequest, reply: FastifyReply): Promise<unknown>;
+  ownerId(): string | undefined;
   authorizeKey(request: FastifyRequest, reply: FastifyReply): Promise<unknown>;
   tierSchema: { readonly type: 'string'; readonly enum: readonly Tier[] };
   setFenceState(alive: boolean, generation: string | undefined): void;
@@ -122,10 +130,15 @@ export function createAppContext(options: CreateAppOptions): AppContext {
     if (!current?.user.emailVerified) return reply.code(401).send({ error: 'Verified session required' });
   }
 
+  function ownerId(): string | undefined {
+    return typeof options.ownerAccountId === 'function' ? options.ownerAccountId() : options.ownerAccountId;
+  }
+
   async function requireOwner(request: FastifyRequest, reply: FastifyReply) {
     const current = await session(request);
     if (!current?.user.emailVerified) return reply.code(401).send({ error: 'Verified session required' });
-    if (!options.ownerAccountId || current.user.id !== options.ownerAccountId) return reply.code(403).send({ error: 'Owner required' });
+    const configuredOwnerId = ownerId();
+    if (!configuredOwnerId || current.user.id !== configuredOwnerId) return reply.code(403).send({ error: 'Owner required' });
   }
 
   async function requireReadOrigin(request: FastifyRequest, reply: FastifyReply) {
@@ -156,6 +169,7 @@ export function createAppContext(options: CreateAppOptions): AppContext {
     requireReadOrigin,
     requireVerifiedSession,
     requireOwner,
+    ownerId,
     authorizeKey,
     tierSchema,
     setFenceState(alive, generation) {

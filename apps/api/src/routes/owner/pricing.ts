@@ -18,7 +18,7 @@ export function registerOwnerPricing(app: FastifyInstance, ctx: AppContext) {
       multiplier = parseUnits(request.body.multiplier);
       tokenCharge(route.inputBound, route.outputBound, multiplier);
     } catch { return reply.code(400).send({ error: 'Invalid multiplier' }); }
-    const price = await ctx.billing.setPrice(request.body.model, multiplier, ctx.options.ownerAccountId!);
+    const price = await ctx.billing.setPrice(request.body.model, multiplier, ctx.ownerId()!);
     return reply.code(201).send({ version: price.version.toString(), effectiveAt: price.effectiveAt });
   });
 }

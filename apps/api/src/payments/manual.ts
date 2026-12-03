@@ -4,11 +4,13 @@ import type { Pool, PoolClient } from 'pg';
 import { formatUnits, MAX_UNITS } from '../billing/fixed.js';
 import { orderReference } from './routes.js';
 
+export type ManualOwnerAccountId = string | (() => string | undefined);
+
 export type ManualShopeePayOptions = {
   database: Pool;
   baseURL: string;
   sessionUser(request: FastifyRequest): Promise<string | null>;
-  ownerAccountId: string;
+  ownerAccountId: ManualOwnerAccountId;
 };
 
 type Reference = { raw: string; normalized: string };
@@ -82,7 +84,7 @@ async function rollback(client: PoolClient) {
 }
 
 export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> = async (app, options) => {
-  if (!options.ownerAccountId) throw new Error('Manual ShopeePay owner is required');
+  const ownerId = () => typeof options.ownerAccountId === 'function' ? options.ownerAccountId() : options.ownerAccountId;
 
   const sameOrigin = (request: FastifyRequest) => request.headers.origin === options.baseURL;
   const readOrigin = (request: FastifyRequest) => request.headers.origin === undefined || sameOrigin(request);
@@ -90,7 +92,8 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
   const owner = async (request: FastifyRequest) => {
     const userId = await account(request);
     if (!userId) return { userId: null, error: 'Verified session required' as const, status: 401 };
-    if (userId !== options.ownerAccountId) return { userId: null, error: 'Owner required' as const, status: 403 };
+    const configuredOwnerId = ownerId();
+    if (!configuredOwnerId || userId !== configuredOwnerId) return { userId: null, error: 'Owner required' as const, status: 403 };
     return { userId, error: null, status: 200 };
   };
   const currentContact = async () => (await options.database.query('SELECT whatsapp_number FROM payment_contact ORDER BY version DESC LIMIT 1')).rows[0]?.whatsapp_number as string | null ?? null;
@@ -163,7 +166,7 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
     } else if (raw !== null && raw !== '' && raw !== undefined) {
       return reply.code(400).send({ error: 'Invalid WhatsApp number' });
     }
-    await options.database.query('INSERT INTO payment_contact (whatsapp_number, owner_id) VALUES ($1, $2)', [number, options.ownerAccountId]);
+    await options.database.query('INSERT INTO payment_contact (whatsapp_number, owner_id) VALUES ($1, $2)', [number, ownerId()]);
     return reply.code(201).send({ whatsappNumber: number });
   });
 
@@ -298,7 +301,7 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
         const id = randomUUID();
         await client.query(
           'INSERT INTO payment_manual_claim (id, order_id, user_id, created_by) VALUES ($1, $2, $3, $4)',
-          [id, order.id, order.user_id, options.ownerAccountId],
+          [id, order.id, order.user_id, ownerId()],
         );
         claim = { id, order_id: order.id, status: 'pending', review_required: false };
       }
@@ -312,13 +315,13 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
             SET status = 'approved', transaction_ref = $2, transaction_ref_normalized = $3,
                 approved_amount_idr = $4, approved_by = $5, approved_at = clock_timestamp(), ledger_id = $6
           WHERE id = $1 AND status = 'pending' AND review_required = false`,
-        [claim.id, transaction?.raw ?? null, transaction?.normalized ?? null, approvedAmount.toString(), options.ownerAccountId, ledgerId],
+        [claim.id, transaction?.raw ?? null, transaction?.normalized ?? null, approvedAmount.toString(), ownerId(), ledgerId],
       );
       if (markedApproved.rowCount !== 1) throw new Error('Claim changed during approval');
       await client.query(
         `INSERT INTO payment_manual_claim_audit (id, claim_id, actor_id, action, transaction_ref, amount_idr, reason)
          VALUES ($1, $2, $3, 'approved', $4, $5, NULL)`,
-        [randomUUID(), claim.id, options.ownerAccountId, transaction?.raw ?? null, approvedAmount.toString()],
+        [randomUUID(), claim.id, ownerId(), transaction?.raw ?? null, approvedAmount.toString()],
       );
       await client.query("UPDATE payment_order SET status = 'paid', ledger_id = $1 WHERE id = $2 AND status = 'pending'", [ledgerId, order.id]);
       await client.query('COMMIT');

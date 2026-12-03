@@ -32,7 +32,7 @@ export function registerOwnerUpstreams(app: FastifyInstance, ctx: AppContext) {
     if (!ctx.upstreams) return reply.code(503).send({ error: 'Set KIPS_UPSTREAM_SECRET on the server to store OmniRoute keys.', code: 'not_available' });
     try {
       const { baseURL, apiKey, allowInsecureHttp = false, inputBound: inBound, outputBound: outBound } = request.body;
-      return await ctx.upstreams.save(request.params.tier, ctx.options.ownerAccountId!, { baseURL: baseURL.trim(), apiKey, allowInsecureHttp, inputBound: inBound, outputBound: outBound });
+      return await ctx.upstreams.save(request.params.tier, ctx.ownerId()!, { baseURL: baseURL.trim(), apiKey, allowInsecureHttp, inputBound: inBound, outputBound: outBound });
     } catch (error) { return upstreamError(reply, error); }
   });
   app.post<{ Params: { tier: Tier } }>('/api/owner/upstreams/:tier/refresh', {

@@ -1,7 +1,8 @@
 import { createShopeePayManualGateway } from './payments/shopeepay.js';
 import { MANUAL_MATCH_WINDOW, manualShopeePayRoutes } from './payments/manual.js';
 import { paymentRoutes } from './payments/routes.js';
-import Fastify from 'fastify';
+import Fastify, { type FastifyHttpOptions } from 'fastify';
+import type { Server } from 'node:http';
 import { createAppContext, type CreateAppOptions } from './context.js';
 import { registerAuth } from './routes/auth.js';
 import { registerAccount, registerBalance } from './routes/account.js';
@@ -10,6 +11,7 @@ import { registerOwnerModelTests } from './routes/owner/model-tests.js';
 import { registerOwnerPricing } from './routes/owner/pricing.js';
 import { registerOwnerTopup } from './routes/owner/topup.js';
 import { registerOwnerMerchant } from './routes/owner/merchant.js';
+import { registerOwnerAlertRoutes } from './routes/owner/alerts.js';
 import { registerHistory } from './routes/history.js';
 import { registerStats } from './routes/stats.js';
 import { registerGeneration } from './routes/v1/generation.js';
@@ -22,7 +24,10 @@ export type { CreateAppOptions } from './context.js';
 
 export function createApp(options: CreateAppOptions) {
   const ctx = createAppContext(options);
-  const app = Fastify({ ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  const app = Fastify<Server>({
+    ...options.fastify,
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
+  } as FastifyHttpOptions<Server>);
   app.addHook('onReady', async () => {
     const client = await ctx.database.connect();
     fence = client;
@@ -68,8 +73,8 @@ export function createApp(options: CreateAppOptions) {
     if (manualShopeePay && (gateway || !options.ownerAccountId)) throw new Error('Manual ShopeePay needs an owner and cannot use an automated gateway');
     if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
     app.register(paymentRoutes, { ...terms, database: ctx.database, baseURL: ctx.baseURL, sessionUser,
-      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null, MANUAL_MATCH_WINDOW) : gateway });
-    if (manualShopeePay) app.register(manualShopeePayRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: options.ownerAccountId! });
+      gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload ?? null, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null, MANUAL_MATCH_WINDOW) : gateway });
+    if (manualShopeePay) app.register(manualShopeePayRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId() });
   }
 
   // Keep registration order stable: several routes overlap with payment and owner paths.
@@ -84,6 +89,7 @@ export function createApp(options: CreateAppOptions) {
   registerOwnerMerchant(app, ctx);
   registerOwnerTopup(app, ctx);
   registerOwnerPricing(app, ctx);
+  registerOwnerAlertRoutes(app, { database: ctx.database, requireOwner: ctx.requireOwner, requireOrigin: ctx.requireOrigin });
   registerKeys(app, ctx);
   registerModels(app, ctx);
   registerPlayground(app, ctx);

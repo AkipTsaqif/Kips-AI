@@ -32,7 +32,7 @@ export function registerOwnerModelTests(app: FastifyInstance, ctx: AppContext) {
     const preview = outcome.ok ? outcome.content.slice(0, 280) : null;
     await ctx.database.query(
       'INSERT INTO owner_model_test (id, owner_id, tier, model, ok, latency_ms, input_tokens, output_tokens, finish_reason, error, reply_preview) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-      [id, ctx.options.ownerAccountId!, route.tier, request.body.model, outcome.ok, latencyMs, outcome.ok ? outcome.inputTokens : null, outcome.ok ? outcome.outputTokens : null, outcome.ok ? outcome.finishReason : null, outcome.ok ? null : outcome.error.slice(0, 500), preview],
+      [id, ctx.ownerId()!, route.tier, request.body.model, outcome.ok, latencyMs, outcome.ok ? outcome.inputTokens : null, outcome.ok ? outcome.outputTokens : null, outcome.ok ? outcome.finishReason : null, outcome.ok ? null : outcome.error.slice(0, 500), preview],
     );
     return { id, tier: route.tier, model: request.body.model, latencyMs, ...(outcome.ok ? { ok: true, reply: outcome.content, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, finishReason: outcome.finishReason } : { ok: false, error: outcome.error }) };
   });

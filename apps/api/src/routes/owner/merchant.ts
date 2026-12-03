@@ -17,7 +17,7 @@ export function registerOwnerMerchant(app: FastifyInstance, ctx: AppContext) {
     let parsed: ReturnType<typeof parseMerchantQris>;
     try { parsed = parseMerchantQris(request.body.payload); }
     catch (error) { return reply.code(400).send({ error: `Invalid QRIS: ${error instanceof Error ? error.message : 'invalid payload'}` }); }
-    const result = await ctx.database.query('INSERT INTO payment_merchant_qris (payload, merchant_name, owner_id) VALUES ($1,$2,$3) RETURNING version,effective_at', [parsed.normalizedPayload, parsed.merchantName, ctx.options.ownerAccountId!]);
+    const result = await ctx.database.query('INSERT INTO payment_merchant_qris (payload, merchant_name, owner_id) VALUES ($1,$2,$3) RETURNING version,effective_at', [parsed.normalizedPayload, parsed.merchantName, ctx.ownerId()!]);
     return reply.code(201).send({ version: result.rows[0].version, merchantName: parsed.merchantName, effectiveAt: result.rows[0].effective_at });
   });
 }

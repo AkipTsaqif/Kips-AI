@@ -9,7 +9,7 @@ export function registerAccount(app: FastifyInstance, ctx: AppContext) {
     return {
       id: current.user.id,
       email: current.user.email,
-      isOwner: Boolean(ctx.options.ownerAccountId) && current.user.id === ctx.options.ownerAccountId,
+      isOwner: Boolean(ctx.ownerId()) && current.user.id === ctx.ownerId(),
       models: [...(await ctx.modelRoute())].map(([id, route]) => ({ id, tier: route.tier })),
     };
   });
