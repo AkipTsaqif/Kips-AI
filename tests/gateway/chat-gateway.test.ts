@@ -17,7 +17,7 @@ const model = 'fixture-model';
 const fixtures = new Map<string, any>();
 
 before(async () => {
-  for (const name of ['chat-tools', 'chat-stream-basic', 'chat-stream-tools', 'chat-stream-midstream-error', 'chat-estimated-usage', 'chat-error-429']) {
+  for (const name of ['chat-tools', 'chat-stream-basic', 'chat-stream-tools', 'chat-stream-midstream-error', 'chat-estimated-usage', 'chat-error-429', 'chat-stream-usage-on-choice']) {
     fixtures.set(name, JSON.parse(await readFile(`tests/fixtures/upstream/${name}.json`, 'utf8')));
   }
   await f.database.query("INSERT INTO billing_price(model,multiplier,owner_id) VALUES ($1,1000000,$2)", [model, id]);
@@ -52,6 +52,18 @@ async function stream(extra: Record<string, unknown> = {}) {
   return events.map(event => JSON.parse(event.slice(6)));
 }
 
+test('usage on a choices chunk reaches the client only when requested and is billed either way', async () => {
+  scenario = 'chat-stream-usage-on-choice';
+  for (const include of [true, false]) {
+    const chunks = await stream(include ? { stream_options: { include_usage: true } } : {});
+    const withUsage = chunks.filter(c => c.usage);
+    assert.equal(withUsage.length, include ? 1 : 0, );
+    if (include) assert.equal(withUsage[0].usage.total_tokens, 9);
+    assert.equal(chunks.map(c => c.choices[0]?.delta?.content ?? '').join(''), 'Hello');
+    const row = (await f.database.query("SELECT status, input_tokens, output_tokens FROM billing_reservation WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1", [id])).rows[0];
+    assert.deepEqual([row.status, row.input_tokens, row.output_tokens], ['settled', '7', '2']);
+  }
+});
 test('buffered tool calls pass through with a rewritten generation id', async () => {
   scenario = 'chat-tools';
   const response = await request();

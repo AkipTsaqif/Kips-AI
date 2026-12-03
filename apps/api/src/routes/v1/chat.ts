@@ -176,7 +176,13 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
             if (ttft === undefined && delta && (delta.content || delta.tool_calls || delta.reasoning || delta.reasoning_content || delta.function_call)) ttft = Date.now() - started;
           }
           if (!chunk.choices.length && (!parsed || !stream_options?.include_usage)) continue;
-          await send({ ...chunk, id, model, ...(chunk.choices.length && stream_options?.include_usage ? { usage: null } : {}) });
+          // Some upstreams put usage on the final chunk that still carries choices (OpenRouter
+          // style) instead of a separate choices:[] chunk. Show usage only if the client asked
+          // for it: keep the real usage then, otherwise strip it. Content chunks get usage:null
+          // (OpenAI behavior) when include_usage is set.
+          const { usage: upstreamUsage, ...rest } = chunk;
+          const usageField = stream_options?.include_usage ? { usage: parsed ? upstreamUsage : null } : {};
+          await send({ ...rest, id, model, ...usageField });
         }
       } else {
         let first = true, output = '';
