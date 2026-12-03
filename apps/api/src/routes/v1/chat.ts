@@ -29,9 +29,6 @@ function usageReport(value: unknown, headers?: UpstreamHeaders): UsageReport | u
   return { promptTokens: u.prompt_tokens, completionTokens: u.completion_tokens, cachedTokens: optional(record(u.prompt_tokens_details)?.cached_tokens), reasoningTokens: optional(record(u.completion_tokens_details)?.reasoning_tokens), estimated: u.estimated === true, upstreamRequestId: headers?.upstreamRequestId, upstreamProvider: headers?.upstreamProvider, upstreamCostUsd: cost && /^\d{1,10}(?:\.\d{1,10})?$/.test(cost) ? cost : null };
 }
 
-function sanitize(message: unknown) {
-  return typeof message === 'string' ? message.replace(/(sk-|kips_|Bearer\s)[^\s"]+/gi, '[redacted]').slice(0, 300) : 'The model provider could not process the request.';
-}
 async function* abortableFixture(source: AsyncGenerator<string>, signal: AbortSignal) {
   let rejectAbort!: (error: Error) => void;
   const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -61,15 +58,13 @@ async function readBytes(upstream: UpstreamResponse, max = 20 * 1024 * 1024) {
 }
 async function responseError(upstream: UpstreamResponse): Promise<GatewayError> {
   const status = upstream.response.status;
-  let message: unknown;
-  try { message = record(record(JSON.parse(await readBytes(upstream, 1024 * 1024)))?.error)?.message; } catch { /* do not expose non-JSON responses */ }
   if (status === 401 || status === 403) return new GatewayError(502, 'upstream_auth_error', 'The model provider rejected the request. Try again later.', 'upstream_auth_error');
   if (status === 408 || status === 504) return new GatewayError(504, 'timeout', 'The model provider timed out.', 'timeout');
   if (status === 429) {
     const retry = upstream.response.headers.get('retry-after');
     return new GatewayError(429, 'rate_limit_error', 'The model provider is rate limited.', 'rate_limit_exceeded', undefined, retry && /^\d+$/.test(retry) ? Number(retry) : undefined);
   }
-  if ([400, 404, 413, 422].includes(status)) return new GatewayError(status, 'invalid_request_error', sanitize(message), status === 404 ? 'model_not_found' : 'upstream_error');
+  if ([400, 404, 413, 422].includes(status)) return new GatewayError(status, 'invalid_request_error', 'The model provider rejected the request.', status === 404 ? 'model_not_found' : status === 413 ? 'request_too_large' : 'invalid_request_error');
   return new GatewayError(502, 'upstream_error', 'The model provider could not process the request.', 'upstream_error');
 }
 function asGatewayError(error: unknown) {
@@ -165,8 +160,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
           const chunk = record(JSON.parse(event.data));
           if (!chunk) throw new Error('Invalid SSE chunk');
           if (chunk.error) {
-            const err = record(chunk.error);
-            const safeError = { message: sanitize(err?.message), type: typeof err?.type === 'string' ? err.type.slice(0, 80) : 'upstream_error', code: typeof err?.code === 'string' ? err.code.slice(0, 80) : 'upstream_error' };
+            const safeError = { message: 'The model provider could not process the request.', type: 'upstream_error', code: 'upstream_error' };
             send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: safeError });
             errorSent = true;
             throw new GatewayError(502, 'upstream_error', safeError.message, 'upstream_error');
@@ -201,14 +195,12 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
       }
       if (disconnected || controller.signal.aborted) throw new Error('interrupted');
       if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
+      if (!finishReason) throw new GatewayError(502, 'upstream_error', 'Upstream response did not finish.', 'upstream_error');
       await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
       terminal = true;
     } catch (error) {
       healthError = disconnected ? undefined : asGatewayError(error).code ?? 'upstream_error';
-      if (final && !disconnected && ctx.fenceAlive()) {
-        await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
-        terminal = true;
-      } else await release(asGatewayError(error).code ?? 'upstream_error');
+      await release(asGatewayError(error).code ?? 'upstream_error');
       if (!disconnected && !errorSent) { const mapped = asGatewayError(error); send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
     } finally {
       clearInterval(keepalive);
