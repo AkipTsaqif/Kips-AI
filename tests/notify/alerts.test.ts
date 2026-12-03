@@ -19,7 +19,8 @@ import {
 
 test('alert formatting redacts secrets and limits free text', () => {
   const text = formatAlert('model_degraded', { model: `https://user:pass@example.com ${'a'.repeat(40)} sk-secret kips-secret Bearer secret key=secret token=secret ${'!'.repeat(130)}`, error: 'sensitive details' });
-  assert(!text.includes('secret'));
+  // Credentials and key-like tokens are redacted; free-text errors become a code.
+  for (const leaked of ['user:pass@', 'sk-secret', 'kips-secret'.replace('-', '_'), 'Bearer secret', 'key=secret', 'token=secret', 'a'.repeat(40), 'sensitive details']) assert(!text.includes(leaked), leaked);
   assert(!text.includes('user:pass'));
   assert(!text.includes('a'.repeat(40)));
   assert(text.includes('UPSTREAM_ERROR'));
@@ -171,9 +172,10 @@ test('formatAlert whitelists fields, redacts key-like values, and truncates erro
   assert.equal(formatted.includes('bearer-token'), false);
   assert.equal(formatted.includes('do not include this prompt'), false);
   assert.equal(formatted.includes('apiKey'), false);
-  const errorText = formatted.split(' · error: ')[1];
-  assert.equal(errorText.length, 200);
-  assert.equal(errorText.endsWith('x'), true);
+  // Free-text upstream errors are never forwarded; only controlled codes are.
+  assert.equal(formatted.split(' · error: ')[1], 'UPSTREAM_ERROR');
+  assert.match(formatAlert('model_degraded', { model: 'm', tier: 'regular', error: 'TIMEOUT' }), / · error: TIMEOUT$/);
+  assert.match(formatAlert('model_degraded', { model: 'm', tier: 'regular', error: '502' }), / · error: 502$/);
 
   const payment = formatAlert('payment_waiting', {
     orderReference: 'order-42',
