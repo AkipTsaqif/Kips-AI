@@ -11,6 +11,8 @@ import { registerOwnerPricing } from './routes/owner/pricing.js';
 import { registerOwnerTopup } from './routes/owner/topup.js';
 import { registerOwnerMerchant } from './routes/owner/merchant.js';
 import { registerHistory } from './routes/history.js';
+import { registerStats } from './routes/stats.js';
+import { registerGeneration } from './routes/v1/generation.js';
 import { registerKeys } from './routes/keys.js';
 import { registerModels } from './routes/v1/models.js';
 import { registerPlayground } from './routes/playground.js';
@@ -77,6 +79,8 @@ export function createApp(options: CreateAppOptions) {
   registerOwnerUpstreamDelete(app, ctx);
   registerBalance(app, ctx);
   registerHistory(app, ctx);
+  registerStats(app, ctx);
+  registerGeneration(app, ctx);
   registerOwnerMerchant(app, ctx);
   registerOwnerTopup(app, ctx);
   registerOwnerPricing(app, ctx);
