@@ -39,7 +39,7 @@ let sessionGeneration = 0;
 export function advanceSessionGeneration() { return ++sessionGeneration; }
 export function currentSessionGeneration() { return sessionGeneration; }
 
-async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
   const generation = sessionGeneration;
   const response = await fetch(path, {
     method,
