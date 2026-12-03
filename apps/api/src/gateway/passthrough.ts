@@ -102,9 +102,11 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
         const chunk = await reader.read(); if (chunk.done) break;
         if (controller.signal.aborted || !ctx.fenceAlive()) throw new Error('cancelled');
         pending += decoder.decode(chunk.value, { stream: true });
+        if (Buffer.byteLength(pending) > 4 * 1024 * 1024) { controller.abort(); throw new Error('stream buffer exceeds size limit'); }
         let boundary: RegExpExecArray | null;
         while ((boundary = /\r?\n\r?\n/.exec(pending))) {
           const frame = pending.slice(0, boundary.index); pending = pending.slice(boundary.index + boundary[0].length);
+          if (Buffer.byteLength(frame) > 1024 * 1024) { controller.abort(); throw new Error('stream event exceeds size limit'); }
           const event = /^event:\s*(.*)$/m.exec(frame)?.[1]; const data = [...frame.matchAll(/^data:\s?(.*)$/gm)].map(m => m[1]).join('\n');
           let parsed: Obj = {};
           if (data) { try { const value: unknown = JSON.parse(data); if (!value || typeof value !== 'object' || Array.isArray(value)) failed = true; else parsed = obj(value); } catch { failed = true; } }
@@ -121,6 +123,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
           }
           if (!failed || event === 'response.failed') reply.raw.write(frame + boundary[0]);
         }
+        if (Buffer.byteLength(pending) > 1024 * 1024) { controller.abort(); throw new Error('stream event exceeds size limit'); }
       }
       if (pending.trim()) failed = true;
       if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { await ctx.billing.settleUsage(reservation!, who.accountId, final, { streamed: true }, controller.signal); terminal = true; }
@@ -131,7 +134,16 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       }
       reply.raw.end(); return reply;
     }
-    const result = obj(await response.json());
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('missing response body');
+    const chunks: Uint8Array[] = []; let size = 0;
+    while (true) {
+      const chunk = await reader.read(); if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > 16 * 1024 * 1024) { controller.abort(); throw new Error('response exceeds size limit'); }
+      chunks.push(chunk.value);
+    }
+    const result = obj(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     if (mode === 'create') {
       const usage = usageFor(endpoint, result.usage);
       if (!usage) return fail(reply, 502, 'missing_usage', 'Upstream did not report usage');
