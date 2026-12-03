@@ -107,6 +107,9 @@ test('real backend customer portal flow stays private across accounts', { timeou
     await navigate(pageA, 'API keys');
     const keysSectionA = section(pageA, 'API keys');
     await keysSectionA.getByRole('button', { name: 'Create key', exact: true }).click();
+    const createDialog = pageA.getByRole('dialog', { name: 'Create API key', exact: true });
+    await expect(createDialog).toBeVisible();
+    await createDialog.getByRole('button', { name: 'Create key', exact: true }).click();
     const secret = await keysSectionA.locator('[role="status"]').filter({ hasText: 'New key (shown once)' }).locator('code').textContent();
     assert.ok(secret);
     assert.match(secret, /^kips_[A-Za-z0-9_-]{43}$/);
