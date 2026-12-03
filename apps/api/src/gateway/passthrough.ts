@@ -6,6 +6,7 @@ import { attributionId, type UsageReport } from './contracts.js';
 import { EstimateError, estimateEmbeddingsHold, estimateMessagesHold, estimateResponsesHold } from './estimate.js';
 import { DEFAULT_UPSTREAM_SETTINGS } from './upstream.js';
 import { normalizeBaseURL } from './omniroute.js';
+import { writeSse } from './sse.js';
 
 export type Endpoint = 'embeddings' | 'messages' | 'responses';
 type Obj = Record<string, any>;
@@ -121,7 +122,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
             if (event === 'response.completed') { completed = true; final = usageFor('responses', obj(parsed.response).usage); }
             if (event === 'response.failed' || event === 'error' || parsed.type === 'response.failed' || parsed.type === 'error') failed = true;
           }
-          if (!failed || event === 'response.failed') reply.raw.write(frame + boundary[0]);
+          if (!failed || event === 'response.failed') await writeSse(reply.raw, frame + boundary[0], controller.signal);
         }
         if (Buffer.byteLength(pending) > 1024 * 1024) { controller.abort(); throw new Error('stream event exceeds size limit'); }
       }
