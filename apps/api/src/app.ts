@@ -21,6 +21,7 @@ import { registerModels } from './routes/v1/models.js';
 import { registerPlayground } from './routes/playground.js';
 import { registerChat } from './routes/v1/chat.js';
 import { registerEmbeddings } from './routes/v1/embeddings.js';
+import { registerMessages } from './routes/v1/messages.js';
 
 export type { CreateAppOptions } from './context.js';
 
@@ -98,5 +99,6 @@ export function createApp(options: CreateAppOptions) {
   registerPlayground(app, ctx);
   registerChat(app, ctx);
   registerEmbeddings(app, ctx);
+  registerMessages(app, ctx);
   return app;
 }
