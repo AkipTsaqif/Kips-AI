@@ -78,7 +78,7 @@ export function createApp(options: CreateAppOptions) {
     if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
     app.register(paymentRoutes, { ...terms, database: ctx.database, baseURL: ctx.baseURL, sessionUser,
       gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload ?? null, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null, MANUAL_MATCH_WINDOW) : gateway });
-    if (manualShopeePay) app.register(manualShopeePayRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId() });
+    if (manualShopeePay) app.register(manualShopeePayRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId(), alerts: ctx.alerts });
   }
 
   // Keep registration order stable: several routes overlap with payment and owner paths.

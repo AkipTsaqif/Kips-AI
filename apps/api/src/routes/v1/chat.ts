@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fixtureStream, pieces, usage as fixtureUsage } from '../../fixture.js';
 import { BillingError } from '../../billing/store.js';
+import { maskEmail, OVERAGE_SPIKE_TOKENS } from '../../notify/triggers.js';
 import { attributionId, GatewayError, sendGatewayError, type RequestStats, type UsageReport } from '../../gateway/contracts.js';
 import { estimateChatHold, EstimateError } from '../../gateway/estimate.js';
 import { createModelHealth } from '../../gateway/health.js';
@@ -102,6 +103,15 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
   const health = createModelHealth(ctx.database, { onDegraded: ctx.onDegraded });
   let ttft: number | undefined, finishReason: string | undefined, nativeFinishReason: string | undefined;
   const stats = (errorCode?: string): RequestStats => ({ latencyMs: Date.now() - started, ttftMs: ttft, streamed: !!stream, cancelled: disconnected, finishReason, nativeFinishReason, errorCode });
+  const notifySettlement = (settlement: Awaited<ReturnType<typeof ctx.billing.settleUsage>>) => {
+    if (!ctx.alerts || !settlement.newlySettled) return;
+    const alerts = ctx.alerts;
+    if (settlement.balance < 0n) void Promise.resolve().then(async () => {
+      const user = await ctx.database.query('SELECT email FROM "user" WHERE id = $1', [accountId]);
+      await alerts.onNegativeBalance(accountId, maskEmail(user.rows[0]?.email ?? ''), settlement.tier, Number(settlement.balance) / 1_000_000);
+    }).catch(() => {});
+    if (settlement.overage >= BigInt(OVERAGE_SPIKE_TOKENS) * 1_000_000n) void Promise.resolve().then(() => alerts.onOverageSpike(accountId, settlement.tier, Number(settlement.overage) / 1_000_000)).catch(() => {});
+  };
   const release = async (code: string) => {
     if (reserved && !terminal && ctx.fenceAlive()) {
       await ctx.billing.releaseCall(reservationId, accountId, disconnected ? 'interrupted' : 'failed', stats(code));
@@ -143,8 +153,9 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
       if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
       finishReason = typeof result.choices?.[0]?.finish_reason === 'string' ? result.choices[0].finish_reason : undefined;
       nativeFinishReason = typeof result.choices?.[0]?.native_finish_reason === 'string' ? result.choices[0].native_finish_reason : undefined;
-      await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
+      const settlement = await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
       terminal = true;
+      notifySettlement(settlement);
       return { ...result, id, model };
     }
     reply.hijack();
@@ -195,8 +206,9 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
       if (disconnected || controller.signal.aborted) throw new Error('interrupted');
       if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
       if (!finishReason) throw new GatewayError(502, 'upstream_error', 'Upstream response did not finish.', 'upstream_error');
-      await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
+      const settlement = await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
       terminal = true;
+      notifySettlement(settlement);
     } catch (error) {
       healthError = disconnected ? undefined : asGatewayError(error).code ?? 'upstream_error';
       await release(asGatewayError(error).code ?? 'upstream_error');

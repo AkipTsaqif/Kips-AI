@@ -148,6 +148,7 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
       ownerAccountId,
       upstreamSecret: config.upstreamSecret,
       onDegraded: triggers.onModelDegraded,
+      alerts: triggers,
       payments: {
         ...config.payments,
         manualShopeePay: { staticPayload: config.fallbackQris ?? null },

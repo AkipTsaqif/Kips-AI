@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { formatUnits, MAX_UNITS } from '../billing/fixed.js';
 import { orderReference } from './routes.js';
+import { maskEmail } from '../notify/triggers.js';
 
 export type ManualOwnerAccountId = string | (() => string | undefined);
 
@@ -11,6 +12,7 @@ export type ManualShopeePayOptions = {
   baseURL: string;
   sessionUser(request: FastifyRequest): Promise<string | null>;
   ownerAccountId: ManualOwnerAccountId;
+  alerts?: import('../context.js').CreateAppOptions['alerts'];
 };
 
 type Reference = { raw: string; normalized: string };
@@ -109,9 +111,9 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
     try {
       await client.query('BEGIN');
       const order = (await client.query(
-        'SELECT id, status FROM payment_order WHERE id = $1 AND user_id = $2 AND provider = $3 FOR UPDATE',
+        'SELECT id, status, amount_idr FROM payment_order WHERE id = $1 AND user_id = $2 AND provider = $3 FOR UPDATE',
         [request.params.id, userId, provider],
-      )).rows[0] as { id: string; status: string } | undefined;
+      )).rows[0] as { id: string; status: string; amount_idr: string } | undefined;
       if (!order) {
         await rollback(client);
         return reply.code(404).send({ error: 'Order not found' });
@@ -131,6 +133,10 @@ export const manualShopeePayRoutes: FastifyPluginAsync<ManualShopeePayOptions> =
         [id, order.id, userId],
       );
       await client.query('COMMIT');
+      if (options.alerts) void Promise.resolve().then(async () => {
+        const user = await options.database.query('SELECT email FROM "user" WHERE id = $1', [userId]);
+        await options.alerts!.onPaymentWaiting(orderReference(order.id), safeNumber(order.amount_idr), maskEmail(user.rows[0]?.email ?? ''));
+      }).catch(() => {});
       return reply.code(201).send({ claimId: id, orderId: order.id });
     } catch (error) {
       await rollback(client);

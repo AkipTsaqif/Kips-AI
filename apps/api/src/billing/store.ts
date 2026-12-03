@@ -133,13 +133,13 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       const tierResult = await client.query('SELECT tier FROM billing_reservation WHERE id = $1 AND user_id = $2', [id, accountId]);
       if (!tierResult.rowCount) throw new Error('Reservation not found');
       const tier = tierResult.rows[0].tier as string;
-      await lockAccount(client, accountId, tier);
+      const balance = await lockAccount(client, accountId, tier);
       const result = await client.query('SELECT * FROM billing_reservation WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, accountId]);
       if (!result.rowCount) throw new Error('Reservation not found');
       const row = result.rows[0];
       if (row.status === 'settled') {
         if (BigInt(row.input_tokens) !== input || BigInt(row.output_tokens) !== output) throw new Error('Settlement conflict');
-        return { charge: BigInt(row.charge), overage: BigInt(row.overage ?? 0) };
+        return { charge: BigInt(row.charge), overage: BigInt(row.overage ?? 0), balance, tier, newlySettled: false };
       }
       if (row.status !== 'held') throw new Error('Reservation released');
       if (legacyBounds && (input > BigInt(row.input_bound) || output > BigInt(row.output_bound))) throw new Error('Usage exceeds bound');
@@ -162,7 +162,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       }
       await adjustBalance(client, accountId, tier, hold - charge);
       await client.query("INSERT INTO billing_ledger (id, user_id, reservation_id, amount, kind, tier) VALUES ($1,$2,$3,$4,'charge',$5)", [randomUUID(), accountId, id, (-charge).toString(), tier]);
-      return { charge, overage };
+      return { charge, overage, balance: balance + hold - charge, tier, newlySettled: true };
     }, signal);
   }
 

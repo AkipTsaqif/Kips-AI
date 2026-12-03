@@ -2,7 +2,8 @@ import type { AlertKind, AlertPayload } from './alerts.js';
 
 /** Five consecutive upstream failures mark a model degraded. */
 export const MODEL_DEGRADED_FAILURE_THRESHOLD = 5;
-/** Overage alert threshold is chosen by the caller for its deployment. */
+/** A single settlement overage of 100,000 charged tokens is noteworthy. */
+export const OVERAGE_SPIKE_TOKENS = 100_000;
 export const OVERAGE_SPIKE_THRESHOLD = 10000;
 type AlertSink = { raise(kind: AlertKind, dedupeKey: string, payload: AlertPayload): Promise<{ created: boolean }> };
 export function maskEmail(email: string): string {
@@ -16,7 +17,7 @@ export function createAlertTriggers(alerts: AlertSink) {
   return {
     onModelDegraded: (model: string, tier: string, failures: number, error: string) => alerts.raise('model_degraded', JSON.stringify([model, tier]), { model, tier, consecutiveFailures: failures, error }),
     onUpstreamUnreachable: (tier: string, error: string) => alerts.raise('upstream_unreachable', tier, { tier, error }),
-    onPaymentWaiting: (orderReference: string, amountIdr: number, customerEmail: string) => alerts.raise('payment_waiting', orderReference, { orderReference, amountIdr, customerEmailMasked: maskEmail(customerEmail) }),
+    onPaymentWaiting: (orderReference: string, amountIdr: number, customerEmailMasked: string) => alerts.raise('payment_waiting', orderReference, { orderReference, amountIdr, customerEmailMasked }),
     onNegativeBalance: (userId: string, emailMasked: string, tier: string, balance: number) => alerts.raise('negative_balance', JSON.stringify([userId, tier]), { customerEmailMasked: emailMasked, tier, balance }),
     onOverageSpike: (userId: string, tier: string, overageTokens: number) => alerts.raise('overage_spike', JSON.stringify([userId, tier]), { tier, overageTokens }),
   };

@@ -40,6 +40,7 @@ export type CreateAppOptions = {
   // Without it the owner Models page is disabled and the fixture/env route is used.
   upstreamSecret?: string;
   upstreamFetch?: typeof fetch;
+  alerts?: Pick<ReturnType<typeof import('./notify/triggers.js').createAlertTriggers>, 'onNegativeBalance' | 'onOverageSpike' | 'onPaymentWaiting'>;
   onDegraded?: (model: string, tier: Tier, failures: number, error: string) => Promise<unknown>;
 };
 
@@ -62,6 +63,7 @@ export type AppContext = {
   fixtureOutputBound: bigint;
   modelRoute(): Promise<Map<string, ModelRoute>>;
   onDegraded?: CreateAppOptions['onDegraded'];
+  alerts?: CreateAppOptions['alerts'];
   fenceAlive(): boolean;
   generation(): string | undefined;
   activeControllers: Set<AbortController>;
@@ -166,6 +168,7 @@ export function createAppContext(options: CreateAppOptions): AppContext {
     fixtureOutputBound,
     modelRoute,
     onDegraded: options.onDegraded,
+    alerts: options.alerts,
     fenceAlive: () => fenceIsAlive,
     generation: () => generationValue,
     activeControllers,
