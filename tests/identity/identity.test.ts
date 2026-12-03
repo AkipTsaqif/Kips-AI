@@ -93,10 +93,10 @@ test('verification, reset, session keys, isolation and revocation', async () => 
 
 test('SMTP configuration fails closed', () => { assert.throws(() => createSmtpMailer({}), /SMTP/); });
 
-test('production startup refuses the fixture gateway', () => {
-  const result = spawnSync(process.execPath, ['--import', 'tsx', 'apps/api/src/server.ts'], { encoding: 'utf8' });
+test('production startup rejects missing configuration', () => {
+  const result = spawnSync(process.execPath, ['--import', 'tsx', 'apps/api/src/server.ts'], { encoding: 'utf8', env: { ...process.env, KIPS_PUBLIC_URL: '' } });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /model gateway is a local fixture/);
+  assert.match(result.stderr, /KIPS_PUBLIC_URL is required/);
 });
 
 test('Google OAuth requires explicit linking and preserves the original account', async () => {

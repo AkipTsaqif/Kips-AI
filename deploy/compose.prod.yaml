@@ -1,0 +1,71 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: production
+    init: true
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      KIPS_PORT: "4178"
+    ports:
+      - "127.0.0.1:${KIPS_PORT:-4178}:4178"
+    networks:
+      - default
+      - omniroute
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-kips}"
+      POSTGRES_USER: "${POSTGRES_USER:-kips}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+    volumes:
+      - kips_production_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks:
+      - default
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: "${POSTGRES_USER:-kips}"
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      PGDATABASE: "${POSTGRES_DB:-kips}"
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION: "${BACKUP_RETENTION:-14}"
+      BACKUP_INTERVAL_SECONDS: "${BACKUP_INTERVAL_SECONDS:-86400}"
+    volumes:
+      - ./backup.sh:/usr/local/bin/backup.sh:ro
+      - ./backups:/backups
+    command: ["/bin/sh", "/usr/local/bin/backup.sh", "loop"]
+    networks:
+      - default
+
+volumes:
+  kips_production_pgdata:
+
+networks:
+  default:
+  omniroute:
+    external: true
+    name: "${OMNIROUTE_NETWORK:-omniroute_default}"

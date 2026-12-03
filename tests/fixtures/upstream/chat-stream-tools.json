@@ -1,0 +1,49 @@
+{
+  "name": "chat-stream-tools",
+  "endpoint": "chat",
+  "request": {
+    "model": "fixture-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "lookup",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "q": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "q"
+            ]
+          }
+        }
+      }
+    ],
+    "stream": true
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream"
+    },
+    "sse": [
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_0\", \"type\": \"function\", \"function\": {\"name\": \"lookup\", \"arguments\": \"\"}}, {\"index\": 1, \"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"lookup\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"{\\\"q\\\":\"}}, {\"index\": 1, \"function\": {\"arguments\": \"{\\\"q\\\":\"}}]}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"\\\"x\\\"}\"}}, {\"index\": 1, \"function\": {\"arguments\": \"\\\"x\\\"}\"}}]}, \"finish_reason\": null}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}",
+      "data: {\"id\": \"chatcmpl_1\", \"object\": \"chat.completion.chunk\", \"created\": 1700000000, \"model\": \"fixture-model\", \"choices\": [], \"usage\": {\"prompt_tokens\": 8, \"completion_tokens\": 8, \"total_tokens\": 16, \"completion_tokens_details\": {\"reasoning_tokens\": 4}}}",
+      "data: [DONE]"
+    ]
+  },
+  "source": "https://omniroute.bitkonek.com/docs"
+}

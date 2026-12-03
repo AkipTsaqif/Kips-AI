@@ -67,6 +67,10 @@ test('two customers: verified funding once, completed debit, interrupted refund,
     assert.deepEqual(ledger.rows.map(r => [r.kind,r.amount]), [['funding','10000000'],['charge','-5000000']]);
     assert.equal(history[1].ledgerEntryId, ledger.rows[1].id);
     assert.equal(await balance(b), '0');
+    await f.database.query("UPDATE customer_tier_balance SET credits=-1234000000 WHERE user_id=$1 AND tier='premium'", [id]);
+    const negative = await get('/api/balance', a);
+    assert.equal(negative.status, 200);
+    assert.equal((await negative.json()).balances.premium, '-1234');
     assert.deepEqual(await (await get('/api/keys', b)).json(), []);
     assert.deepEqual((await (await get('/api/history/calls', b)).json()).items, []);
     assert.deepEqual((await (await get('/api/payments/orders', b)).json()).items, []);

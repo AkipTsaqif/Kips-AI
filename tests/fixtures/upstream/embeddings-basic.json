@@ -1,0 +1,54 @@
+{
+  "name": "embeddings-basic",
+  "endpoint": "embeddings",
+  "request": {
+    "model": "fixture-embed",
+    "input": [
+      "one",
+      "two"
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "X-OmniRoute-Request-Id": "req_fixture_01",
+      "X-OmniRoute-Provider": "fixture-provider",
+      "X-OmniRoute-Response-Cost": "0.000001",
+      "X-OmniRoute-Tokens-In": "8",
+      "X-OmniRoute-Tokens-Out": "4",
+      "X-OmniRoute-Latency-Ms": "42"
+    },
+    "body": {
+      "object": "list",
+      "data": [
+        {
+          "object": "embedding",
+          "index": 0,
+          "embedding": [
+            0.1,
+            0.2,
+            0.3,
+            0.4
+          ]
+        },
+        {
+          "object": "embedding",
+          "index": 1,
+          "embedding": [
+            0.4,
+            0.3,
+            0.2,
+            0.1
+          ]
+        }
+      ],
+      "model": "fixture-embed",
+      "usage": {
+        "prompt_tokens": 4,
+        "total_tokens": 4
+      }
+    }
+  },
+  "source": "https://platform.openai.com/docs/api-reference/embeddings/create"
+}

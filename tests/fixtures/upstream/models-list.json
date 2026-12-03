@@ -1,0 +1,58 @@
+{
+  "name": "models-list",
+  "endpoint": "models",
+  "request": {},
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "object": "list",
+      "data": [
+        {
+          "id": "fixture-vision",
+          "object": "model",
+          "created": 1700000000,
+          "owned_by": "fixture",
+          "context_length": 8192,
+          "max_output_tokens": 1024,
+          "capabilities": {
+            "vision": true,
+            "tool_calling": true,
+            "reasoning": false
+          },
+          "type": "chat",
+          "pricing": {
+            "prompt": 0.1,
+            "completion": 0.2,
+            "input": 0.1,
+            "output": 0.2
+          }
+        },
+        {
+          "id": "fixture-reason",
+          "object": "model",
+          "created": 1700000000,
+          "owned_by": "fixture",
+          "context_length": 8192,
+          "max_output_tokens": 1024,
+          "capabilities": {
+            "vision": false,
+            "tool_calling": true,
+            "reasoning": true
+          },
+          "type": "chat",
+          "pricing": {
+            "prompt": 0.1,
+            "completion": 0.2,
+            "input": 0.1,
+            "output": 0.2
+          }
+        }
+      ]
+    }
+  },
+  "source": "https://raw.githubusercontent.com/cheaper-inference/OmniRoute/release/v3.8.55/docs/openapi.yaml",
+  "path": "/v1/models"
+}

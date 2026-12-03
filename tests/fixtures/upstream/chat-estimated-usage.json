@@ -1,0 +1,39 @@
+{
+  "name": "chat-estimated-usage",
+  "endpoint": "chat",
+  "request": {
+    "model": "fixture-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "X-OmniRoute-Request-Id": "req_fixture_01",
+      "X-OmniRoute-Provider": "fixture-provider",
+      "X-OmniRoute-Response-Cost": "0.000001",
+      "X-OmniRoute-Tokens-In": "8",
+      "X-OmniRoute-Tokens-Out": "4",
+      "X-OmniRoute-Latency-Ms": "42"
+    },
+    "body": {
+      "id": "x",
+      "object": "chat.completion",
+      "created": 1,
+      "model": "m",
+      "choices": [],
+      "usage": {
+        "prompt_tokens": 3,
+        "completion_tokens": 2,
+        "total_tokens": 5,
+        "estimated": true
+      }
+    }
+  },
+  "source": "https://platform.openai.com/docs/api-reference/chat/create"
+}

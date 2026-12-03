@@ -98,7 +98,7 @@ const counts = async () => (await f.database.query("SELECT (SELECT count(*) FROM
 test('owner tests a model for free; the test is logged and never touches balances or billing', async () => {
   const before = { balances: await balances(), counts: await counts() };
   seen.length = 0;
-  const response = await post('/api/owner/model-tests', { model: 'big' }, owner);
+  const response = await post('/api/owner/model-tests', { model: 'big', mode: 'basic' }, owner);
   assert.equal(response.status, 200);
   const result = await response.json() as Record<string, unknown>;
   assert.equal(result.ok, true);
@@ -117,14 +117,14 @@ test('owner tests a model for free; the test is logged and never touches balance
 
   // A failing upstream is reported and logged, not thrown.
   failChat = true;
-  const failed = await (await post('/api/owner/model-tests', { model: 'mini' }, owner)).json() as Record<string, unknown>;
+  const failed = await (await post('/api/owner/model-tests', { model: 'mini', mode: 'basic' }, owner)).json() as Record<string, unknown>;
   failChat = false;
   assert.equal(failed.ok, false);
   assert.match(String(failed.error), /HTTP 500/);
 
   const log = await (await get('/api/owner/model-tests', owner)).json() as { items: Record<string, unknown>[] };
   assert.deepEqual(log.items.map(item => [item.model, item.tier, item.ok]), [['mini', 'regular', false], ['big', 'premium', true]]);
-  assert.equal(log.items[1].replyPreview, 'big saw 1 messages');
+  assert.equal(log.items[1].replyPreview, null, 'replies are not persisted');
   assert.equal(JSON.stringify(log).includes(KEYS.premium), false);
 
   // Unknown model, customers, foreign origin, append-only log.
@@ -176,7 +176,7 @@ test('customer playground is billed to the model tier like an API call and marke
   // Upstream failure releases the hold: no charge.
   const beforeFail = (await balances()).premium;
   failChat = true;
-  assert.equal((await ask('big', [{ role: 'user', content: 'x' }])).status, 500);
+  assert.equal((await ask('big', [{ role: 'user', content: 'x' }])).status, 502);
   failChat = false;
   assert.equal((await balances()).premium, beforeFail);
 });

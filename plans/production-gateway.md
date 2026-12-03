@@ -1,5 +1,16 @@
 # Production-ready Kips gateway — plan
 
+## Implementation status
+
+The historical plan below describes the earlier baseline, not current status.
+
+- **API/gateway:** production server, migrations and readiness fence; chat, embeddings, Messages and Responses routes; metering, per-key caps and allowlists, request statistics, model health and owner alerts.
+- **Web:** owner model/pricing/payment/alert controls; customer playground, keys, activity, request log and API documentation.
+- **Deployment:** Compose, Nginx, environment template and backup/restore-test scripts.
+- **S4 results:** conformance 9 pass, 1 real-upstream skip; soak 3 pass. These are reported results, not a fresh run.
+- **Known gaps:** automated real-upstream conformance is not implemented; its environment variables do not activate the skipped test. Responses `background` is rejected (400 unsupported_parameter). Live payment, SMTP, OAuth, deployment, backups and actual upstream behavior still require owner verification.
+
+
 Status: **ready for review**. Base: `restructure/portal-ui` @ `f6fc952` (2026-12-03). Vault slug `kips-ai`.
 Execution: by **parallel subagents** (owner request) in git worktrees, coordinated by the main agent (see "Execution").
 
@@ -90,12 +101,12 @@ Shared UI touchpoints (routes/nav in `apps/web/src/routes.ts`, `Workspace.tsx`, 
 - SMTP mailer `auth/mail.ts`; Google provider `auth/auth.ts`.
 
 ## Steps
-- [ ] S0 Merge `restructure/portal-ui` → `development` (no conflicts expected), push; branch `feat/production-gateway`.
-- [ ] S1 Foundation A1–A4 (one worker, sequential): app split (no behavior change, all tests green) → contracts → migration 013 + bootstrap v13 → billing store v2 + tests → UI route placeholders.
-- [ ] S2 Launch P1–P9 in parallel worktrees (max 6 concurrent; P2+P6 small, can run first wave with P1, P5, P7, P8; P3, P4, P9 second wave once P1's upstream client lands since they reuse it).
-- [ ] S3 Review each package diff against its acceptance tests; merge in order; full suite after each merge.
-- [ ] S4 Conformance + soak + security review; fix loop (fresh worker per failure, max 5 attempts).
-- [ ] S5 Update `docs/` + vault changelog/flow notes; push; owner handoff with exact production checklist.
+- [x] S0 Merge `restructure/portal-ui` → `development` (no conflicts expected), push; branch `feat/production-gateway`.
+- [x] S1 Foundation A1–A4 (one worker, sequential): app split (no behavior change, all tests green) → contracts → migration 013 + bootstrap v13 → billing store v2 + tests → UI route placeholders.
+- [x] S2 Launch P1–P9 in parallel worktrees (max 6 concurrent; P2+P6 small, can run first wave with P1, P5, P7, P8; P3, P4, P9 second wave once P1's upstream client lands since they reuse it).
+- [x] S3 Review each package diff against its acceptance tests; merge in order; full suite after each merge.
+- [x] S4 Conformance + soak + security review; fix loop (fresh worker per failure, max 5 attempts).
+- [x] S5 Update `docs/` + vault changelog/flow notes; push; owner handoff with exact production checklist.
 
 ## Verification
 - Every package ships tests; gate = `npx tsc --noEmit`, `npm run build`, `npm run test:portal:client`, portal Chromium + Firefox, all DB suites (`native-db.sh` on Windows, Docker suites on Linux), new `tests/conformance` against fake upstream.

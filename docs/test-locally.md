@@ -35,3 +35,20 @@ Notes:
 Only select `KIPS_LOCAL_MODEL_MODE=omniroute` if you intend to send prompts to your own provider and accept its usage charges. In the same terminal set `KIPS_OMNI_BASE_URL` (HTTPS or loopback HTTP), `KIPS_OMNI_MODEL` (the exact model ID), `KIPS_OMNI_INPUT_BOUND`, `KIPS_OMNI_OUTPUT_BOUND` and `KIPS_OMNI_API_KEY` (inject from your local secret store; do not commit it or send it in chat). Then run `npm run local`. Set `KIPS_LOCAL_MODEL_MODE=fixture` to switch back on the next launch. The customer API key is separate from the upstream key.
 
 Bounds are reservation ceilings, not a model tokenizer. Pick a conservative input ceiling for the model and an output cap it actually honors. The upstream must return valid final usage even for streams; missing or out-of-bounds usage does not debit the customer, but may still cost the upstream account. The adapter has been tested against a loopback test server, not your OmniRoute installation. Payments remain synthetic in both modes. Google and external email are not configured; use the seeded logins.
+
+
+## Test the production gateway locally
+
+Run `npm run local` and open the printed URL. The disposable launcher supplies a fixture model and seeded owner/customer; it is a rehearsal, not the production deployment. For a real or fake OmniRoute, connect each tier on **Owner models** using its URL and key; use trusted private HTTP only on a trusted network. Set tier rates and model multipliers, run basic and streaming model tests, and fund the demo customer. Real upstream calls cost money.
+
+Use **Playground** to send a request, then inspect **Activity** and the request log. Create named API keys with model allowlists and per-tier periodic caps; test requests inside and above a cap. Demo payments are synthetic.
+
+For database test files use PostgreSQL 16 and `KIPS_PG_BIN` if its binaries are not at the script default. Run small batches, for example:
+
+```sh
+timeout 300 sh tests/scripts/native-db.sh tests/gateway/upstream-tiers.test.ts
+timeout 900 npm run test:conformance
+timeout 1200 npm run test:soak
+```
+
+`native-db.sh` creates its own temporary cluster and a fresh database per file, uses an ephemeral loopback port, and stops only its own cluster. It has a per-file watchdog (`KIPS_TEST_FILE_TIMEOUT`, default 300 seconds); the soak script sets it to 600. Never stop an existing listener or database to make room. The conformance suite uses fixtures; the real-upstream check is currently skipped and its environment variables do not enable it. See [conformance](../tests/conformance/README.md).

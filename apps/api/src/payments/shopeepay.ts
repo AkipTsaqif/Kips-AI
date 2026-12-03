@@ -146,8 +146,8 @@ export async function allocateManualUniqueCode(client: PoolClient, baseAmountIdr
   return free[random(free.length)];
 }
 
-export function createShopeePayManualGateway(staticPayload: string, getTemplate?: (client: PoolClient) => Promise<string | null>, matchWindow = '3 days'): PaymentGateway {
-  const fallback = validateStaticTemplate(staticPayload);
+export function createShopeePayManualGateway(staticPayload: string | null, getTemplate?: (client: PoolClient) => Promise<string | null>, matchWindow = '3 days'): PaymentGateway {
+  const fallback = staticPayload === null ? null : validateStaticTemplate(staticPayload);
   const provider = 'shopeepay-manual';
   return {
     provider,
@@ -158,6 +158,7 @@ export function createShopeePayManualGateway(staticPayload: string, getTemplate?
       if (getTemplate && !client) throw new Error('Transaction client required');
       const stored = getTemplate && client ? await getTemplate(client) : null;
       const template = stored ? validateStaticTemplate(stored) : fallback;
+      if (!template) throw new Error('QRIS template is not configured');
       const withoutDynamic = template.filter(field => !['01', '54', '55', '56', '57', '63'].includes(field.tag));
       return serialize([...withoutDynamic, { tag: '01', value: '12' }, amountField(order.amountIdr)]);
     },

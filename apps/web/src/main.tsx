@@ -10,10 +10,13 @@ import './globals.css';
 import { OwnerPricing } from './pages/OwnerPricing.js';
 import { OwnerPayments } from './pages/OwnerPayments.js';
 import { OwnerModels } from './pages/OwnerModels.js';
+import { OwnerAlerts } from './pages/OwnerAlerts.js';
 import { Playground } from './pages/Playground.js';
+import { Docs } from './pages/Docs.js';
 import { usePortalSession } from './usePortalSession.js';
 import { Overview } from './pages/Overview.js';
 import { Usage } from './pages/Usage.js';
+import { Activity } from './pages/Activity.js';
 import { Keys } from './pages/Keys.js';
 import { TopUp } from './pages/TopUp.js';
 import { Auth } from './pages/Auth.js';
@@ -53,8 +56,10 @@ function App() {
     {path === '/owner/pricing' ? <OwnerPricing {...account} />
       : path === '/owner/payments' ? <OwnerPayments {...account} />
       : path === '/owner/models' ? <OwnerModels {...account} />
+      : path === '/owner/alerts' ? <OwnerAlerts {...account} />
       : path === '/playground' ? <Playground {...account} />
-      : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : <Overview {...account} />}
+      : path === '/docs' ? <Docs {...account} />
+      : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : path === '/activity' ? <Activity {...account} /> : <Overview {...account} />}
   </Workspace></div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

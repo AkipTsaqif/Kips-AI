@@ -38,11 +38,11 @@ const merchant = withCrc(base);
 
 test('bootstrap upgrades v7, preserves orders, is repeatable and detects existing 008', async () => {
   assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular' });
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 12);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 16);
   await prepare(f.database);
   await f.database.query('UPDATE kips_local_rehearsal SET version=7');
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 12);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 16);
   assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular' });
 });
 

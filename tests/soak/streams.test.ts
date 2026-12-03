@@ -1,0 +1,21 @@
+import { before, after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import { setup } from '../helpers/setup.js';
+import { createApp } from '../../apps/api/src/app.js';
+
+let f: Awaited<ReturnType<typeof setup>>;
+let app: ReturnType<typeof createApp>;
+let root: string;
+let key: string;
+let user: string;
+const funding = 1000000000000n;
+const model = 'fixture-enabled';
+function makeApp() { return createApp({ auth: f.auth, database: f.database, baseURL: 'http://127.0.0.1:3000', limits: { requestsPerMinute: 100000, concurrency: 100 }, streamSource: async function* (_cap, signal) { for (const ch of 'Hello from fixture.') { if (signal.aborted) break; yield ch; await delay(200); } } }); }
+function request(signal?: AbortSignal) { return fetch(`${root}/v1/chat/completions`, { method: 'POST', signal, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hello' }], stream: true }) }); }
+async function drain() { for (let i = 0; i < 200; i++) { if ((await f.database.query("SELECT count(*)::int AS n FROM billing_reservation WHERE status='held'")).rows[0].n === 0) return; await delay(25); } assert.fail('held reservations did not drain'); }
+before(async () => { f = await setup({ poolMax: 30 }); user = (await f.auth.api.signUpEmail({ body: { name: 'Soak', email: 'soak@example.test', password: 'test-password-123' } })).user.id; key = (await f.keys.create(user)).key; await f.database.query('INSERT INTO billing_price(model,multiplier,owner_id) VALUES ($1,1000000,$2)', [model,user]); await f.database.query('UPDATE customer_balance SET credits=$1 WHERE user_id=$2', [funding.toString(), user]); await f.database.query("UPDATE customer_tier_balance SET credits=$1 WHERE user_id=$2 AND tier='regular'", [funding.toString(), user]); app = makeApp(); root = await app.listen({ host: '127.0.0.1', port: 0 }); });
+after(async () => { app?.server.closeAllConnections(); await app?.close(); await f?.database.end(); });
+test('bounded 50 concurrent streams conserve funds and heap', { timeout: 55000 }, async () => { const seconds = Number(process.env.KIPS_SOAK_SECONDS ?? 20); assert.ok(seconds > 0 && seconds <= 40); const heap = process.memoryUsage().heapUsed; const deadline = Date.now() + seconds * 1000; let count = 0; do { const results = await Promise.allSettled(Array.from({ length: 50 }, async () => { const response = await request(); assert.equal(response.status, 200); const body = await response.text(); assert.ok(body.includes('[DONE]')); assert.ok(!body.includes('"finish_reason":"error"')); })); assert.ok(results.every(result => result.status === 'fulfilled'), JSON.stringify(results.filter(r => r.status === 'rejected'))); count += results.length; } while (Date.now() < deadline); assert.ok(count >= 50); await drain(); const row = (await f.database.query("SELECT (SELECT credits FROM customer_tier_balance WHERE user_id=$1 AND tier='regular') AS balance, COALESCE(sum(charge),0) AS charges FROM billing_reservation WHERE user_id=$1", [user])).rows[0]; assert.equal(BigInt(row.balance) + BigInt(row.charges), funding); assert.ok(process.memoryUsage().heapUsed - heap < 100 * 1024 * 1024); });
+test('disconnect burst releases all holds as cancelled', { timeout: 15000 }, async () => { const controllers = Array.from({ length: 20 }, () => new AbortController()); await Promise.all(controllers.map(async controller => { const response = await request(controller.signal); await response.body!.getReader().read(); controller.abort(); })); await drain(); const result = await f.database.query("SELECT count(*)::int AS n FROM billing_reservation WHERE user_id=$1 AND status='released' AND cancelled=true", [user]); assert.equal(result.rows[0].n, controllers.length); });
+test('fence recovery on app shutdown during streaming', { timeout: 15000 }, async () => { const controller = new AbortController(); const response = await request(controller.signal); await response.body!.getReader().read(); app.server.closeAllConnections(); await app.close(); controller.abort(); app = makeApp(); root = await app.listen({ host: '127.0.0.1', port: 0 }); await drain(); const next = await request(); assert.equal(next.status, 200); await next.text(); });

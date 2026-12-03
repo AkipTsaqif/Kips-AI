@@ -321,9 +321,9 @@ test('missing final usage fails without a debit', { timeout: 10000 }, async () =
   try {
     const before = (await db.query('SELECT credits FROM customer_balance WHERE user_id=$1', [id])).rows[0].credits;
     const response = await app.inject({ method: 'POST', url: '/v1/chat/completions', headers: { authorization: `Bearer ${key}` }, payload: { model: 'fixture-enabled', messages: [{ role: 'user', content: 'hi' }] } });
-    assert.equal(response.statusCode, 500);
-    const row = (await db.query('SELECT id, outcome, charge FROM billing_reservation WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [id])).rows[0];
-    assert.equal(row.outcome, 'failed'); assert.equal(row.charge, null);
+    assert.equal(response.statusCode, 502);
+    const row = (await db.query('SELECT id, status, outcome, charge FROM billing_reservation WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [id])).rows[0];
+    assert.equal(row.status, 'released'); assert.equal(row.outcome, 'failed'); assert.equal(row.charge, null);
     assert.equal((await db.query('SELECT count(*) FROM billing_ledger WHERE reservation_id=$1', [row.id])).rows[0].count, '0');
     assert.equal((await db.query('SELECT credits FROM customer_balance WHERE user_id=$1', [id])).rows[0].credits, before);
   } finally { await app.close(); await db.end(); }
