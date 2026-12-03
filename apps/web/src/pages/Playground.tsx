@@ -75,7 +75,10 @@ export function Playground({ boundary, checking, error: sessionError }: Verified
   }
   useEffect(() => { void loadBalance(); }, []);
 
-  const selectedTier = models.find(item => item.id === model)?.tier;
+  const selectedModel = models.find(item => item.id === model);
+  const selectedTier = selectedModel?.tier;
+  const overhead = selectedModel?.inputOverheadTokens ?? 0;
+  const streamOverhead = selectedModel?.streamInputOverheadTokens ?? 0;
   const history: ChatMessage[] = [...(system.trim() ? [{ role: 'system' as const, content: system.trim() }] : []), ...turns.map(({ role, content }) => ({ role, content }))];
   const pending: ChatMessage[] = prompt.trim() ? [...history, { role: 'user', content: prompt.trim() }] : history;
 
@@ -118,6 +121,7 @@ export function Playground({ boundary, checking, error: sessionError }: Verified
             </div>
             {selectedTier && <p className="text-sm" data-testid="selected-tier">Uses <strong>{tierLabel(selectedTier)}</strong> tokens{balance ? ` (${formatCredits(balance[selectedTier])} left)` : ''}</p>}
           </div>
+          {(overhead > 0 || streamOverhead > 0) && <p className="text-sm text-muted-foreground">This model adds about {overhead.toLocaleString()} input tokens per call{streamOverhead > 0 && streamOverhead !== overhead ? ` (about ${streamOverhead.toLocaleString()} when streaming)` : ''} from the provider's built-in instructions. They are charged like your own tokens.</p>}
           <div data-slot="field" className="space-y-1">
             <Label htmlFor="playground-system">System prompt (optional)</Label>
             <textarea id="playground-system" rows={2} value={system} onChange={event => setSystem(event.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" placeholder="You are a helpful assistant." />

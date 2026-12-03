@@ -1,5 +1,5 @@
 export type MerchantQrisEntry = { version: string; merchantName: string; merchantCity: string; ownerAccountId: string; effectiveAt: string };
-export type Account = { id: string; email: string; isOwner: boolean; models: { id: string; tier: Tier }[] };
+export type Account = { id: string; email: string; isOwner: boolean; models: { id: string; tier: Tier; inputOverheadTokens?: number; streamInputOverheadTokens?: number }[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
 export type Tier = 'regular' | 'premium' | 'unrestricted';
 export type ModelCapabilities = {
