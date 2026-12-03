@@ -68,7 +68,7 @@ Use bearer authentication with your Kips API key for OpenAI-compatible endpoints
 | `GET /v1/models` | List models available to your key. |
 | `GET /api/v1/generation?id=<request id>` | Get OpenRouter-style statistics for one of your requests. |
 
-A `previous_response_id` must belong to your account. The request ID is in the `X-Generation-Id` response header and the response `id`. Save it to look up generation statistics.
+A `previous_response_id` must belong to your account. Save the `X-Generation-Id` response header to look up generation statistics. The upstream response `id` is a different identifier; use it for Responses retrieval and `previous_response_id`.
 
 ```bash
 curl "https://kips.example.com/api/v1/generation?id=YOUR_REQUEST_ID" \
@@ -82,27 +82,27 @@ Model support varies. A model may reject or ignore a parameter it does not suppo
 | Parameter | Purpose |
 | --- | --- |
 | `model` | Model ID. |
-| `messages` | Messages with `system`, `developer`, `user`, `assistant`, or `tool` roles. Content can be a string or parts of type `text`, `image_url`, `file`, or `input_audio`. |
+| `messages` | Messages with `system`, `developer`, `user`, `assistant`, `tool`, or `function` roles. Content is required and may be a string, null, or an array of objects with a `type` field. |
 | `stream`, `stream_options.include_usage` | Enable streaming and request the final usage chunk. |
 | `max_tokens`, `max_completion_tokens` | Limit output tokens. |
 | `temperature`, `top_p`, `stop` | Control sampling or stop sequences. |
-| `frequency_penalty`, `presence_penalty`, `seed` | Control repetition or sampling behavior. |
+| `frequency_penalty`, `presence_penalty`, `seed`, `logit_bias` | Control repetition or sampling behavior. |
 | `logprobs`, `top_logprobs` | Request token log probabilities. |
 | `response_format` | Request structured output, including `json_object` or `json_schema`. |
 | `tools`, `tool_choice`, `parallel_tool_calls` | Configure tool calls. |
 | `reasoning`, `reasoning_effort` | Configure model reasoning. |
-| `user`, `service_tier` | Supply user or service-tier request fields. |
+| `user`, `service_tier`, `metadata`, `top_k`, `min_p`, `repetition_penalty` | Supply user or service-tier request fields. |
 | `n` | Number of choices. Must be `1`. |
 
-Kips returns HTTP 400 for `provider`, `models` fallback lists, `route`, `plugins`, or `transforms`. Do not send these fields.
+For chat, unknown top-level parameters are rejected with HTTP 400 `unsupported_parameter`, including `provider`, `models`, `route`, `plugins`, and `transforms`. Nested message and content-part properties are passed through. Responses requests are passed through; background mode is not supported as a metered workflow and must not be used. The gateway does not explicitly reject it, so upstream behavior is not guaranteed.
 
 ## Streaming
 
-Set `stream: true` to receive server-sent events (SSE). Each event has a `data:` line. The stream ends with `data: [DONE]`. Tool calls, reasoning, and other model deltas can arrive in chunks.
+Set `stream: true` to receive server-sent events (SSE). Each event has a `data:` line. Chat streams normally end with `data: [DONE]`; Messages and Responses use their respective event formats. Tool calls, reasoning, and other model deltas can arrive in chunks.
 
 Set `stream_options.include_usage: true` to receive a final usage chunk on successful completion. A mid-stream error arrives in a chunk with an `error` object and `finish_reason: "error"`. Handle errors as well as normal finish reasons. The connection can stay open without content while the upstream sends keep-alive events. Kips does not forward upstream heartbeats.
 
-Close the connection to cancel a stream. A cancelled stream releases the hold. Kips charges only usage reported by the upstream. Check the request log for the recorded outcome and charge.
+Close the connection to cancel a stream. A cancelled stream releases the hold. Successful completed streams are charged using upstream usage; interrupted or failed streams release their hold without a customer charge, even if upstream incurred costs. Check the request log for the recorded outcome and charge.
 
 ```bash
 curl -N https://kips.example.com/v1/chat/completions \
@@ -121,14 +121,14 @@ Errors use this envelope. `metadata` is optional.
 
 | HTTP | Type or code | Action |
 | --- | --- | --- |
-| 400 | `invalid_request_error`, including `context_length_exceeded` and `invalid_max_tokens` | Check the request and model limits. |
+| 400 | `invalid_request_error`, including `context_length_exceeded`, `invalid_max_tokens`, and `unsupported_parameter` | Check the request and model limits. |
 | 401 | `authentication_error` | Check your API key. |
 | 402 | `insufficient_balance`, `negative_balance`, or `key_limit_exceeded` | Top up the tier or adjust the key limit. Metadata can identify the tier or limit. |
-| 403 | Permission error | Check the key's model allowlist. |
+| 403 | `model_not_allowed` | Check the key's model allowlist. |
 | 404 | `model_not_found` | Choose a model available to your key. |
 | 408 or 504 | Timeout | Retry when appropriate. |
 | 429 | `rate_limit_error` | Wait for the `Retry-After` interval before retrying. |
-| 502 | Upstream error | Retry when appropriate. |
+| 502 | `missing_usage`, `upstream_auth_error` (chat), or `upstream_error` | Retry when appropriate. |
 | 503 | `model_unavailable` | The model is unavailable or has no price. Choose another model or contact support. |
 
 ## API keys

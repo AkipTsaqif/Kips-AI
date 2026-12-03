@@ -1,5 +1,16 @@
 # Production-ready Kips gateway — plan
 
+## Implementation status
+
+The historical plan below describes the earlier baseline, not current status.
+
+- **API/gateway:** production server, migrations and readiness fence; chat, embeddings, Messages and Responses routes; metering, per-key caps and allowlists, request statistics, model health and owner alerts.
+- **Web:** owner model/pricing/payment/alert controls; customer playground, keys, activity, request log and API documentation.
+- **Deployment:** Compose, Nginx, environment template and backup/restore-test scripts.
+- **S4 results:** conformance 9 pass, 1 real-upstream skip; soak 3 pass. These are reported results, not a fresh run.
+- **Known gaps:** automated real-upstream conformance is not implemented; its environment variables do not activate the skipped test. Responses background requests are not explicitly rejected or safely supported as metered asynchronous work. Responses retrieval routes based on the latest reservation for the originating key rather than storing the response's model. Live payment, SMTP, OAuth, deployment, backups and actual upstream behavior still require owner verification.
+
+
 Status: **ready for review**. Base: `restructure/portal-ui` @ `f6fc952` (2026-12-03). Vault slug `kips-ai`.
 Execution: by **parallel subagents** (owner request) in git worktrees, coordinated by the main agent (see "Execution").
 

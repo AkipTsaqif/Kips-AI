@@ -91,6 +91,8 @@ The app runs migrations at startup. The database is on the private Compose netwo
 
 ## 6. Create and verify the owner
 
+Configure HTTPS as described in step 7 before opening the public portal or using email verification links.
+
 1. Open the portal at the public URL.
 2. Sign up with the exact `KIPS_OWNER_EMAIL` address.
 3. Open the verification link from the SMTP mailbox.
@@ -139,9 +141,9 @@ Open **Owner models** in the portal. Add the private OmniRoute URL. For a Compos
 http://<omniroute-service>:20128/v1
 ```
 
-Enter the OmniRoute key for the tier. Tick **trusted private network**. That field is provided by another package in the portal UI. It tells Kips that this HTTP URL is allowed because it is on the private Docker network. Do not use this setting for a public URL.
+Enter the OmniRoute key for the tier. Tick **trusted private network**. It tells Kips that this HTTP URL is allowed because it is on the private Docker network. Do not use this setting for a public URL.
 
-Load the models. Run the owner checks. Mark prices only after the model tests succeed.
+Load the models. Set tier timeouts and default output hold. Set prices, then run basic and streaming tests until each model is Ready for customers.
 
 ## 9. Set payments and prices
 
@@ -259,3 +261,7 @@ docker compose -f deploy/compose.prod.yaml up -d --build
 ```
 
 Check health and logs after the rollback. Do not blindly downgrade a database migration. If a migration is not backward-compatible, restore into a new PostgreSQL instance from a verified backup and switch over with a separate change plan.
+
+## Launch gate
+
+Use the ordered [production checklist](PRODUCTION-CHECKLIST.md), including the real-upstream conformance limitation, real payment test, backup restore drill and monitoring before customer launch.
