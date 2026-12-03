@@ -106,7 +106,7 @@ Shared UI touchpoints (routes/nav in `apps/web/src/routes.ts`, `Workspace.tsx`, 
 - [x] S2 Launch P1–P9 in parallel worktrees (max 6 concurrent; P2+P6 small, can run first wave with P1, P5, P7, P8; P3, P4, P9 second wave once P1's upstream client lands since they reuse it).
 - [x] S3 Review each package diff against its acceptance tests; merge in order; full suite after each merge.
 - [x] S4 Conformance + soak + security review; fix loop (fresh worker per failure, max 5 attempts).
-- [ ] S5 Update `docs/` + vault changelog/flow notes; push; owner handoff with exact production checklist.
+- [x] S5 Update `docs/` + vault changelog/flow notes; push; owner handoff with exact production checklist.
 
 ## Verification
 - Every package ships tests; gate = `npx tsc --noEmit`, `npm run build`, `npm run test:portal:client`, portal Chromium + Firefox, all DB suites (`native-db.sh` on Windows, Docker suites on Linux), new `tests/conformance` against fake upstream.
