@@ -40,7 +40,8 @@ before(async () => {
     calls++;
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : {};
-    const name = body.test_scenario ?? (req.url?.endsWith('count_tokens') ? 'messages-count-tokens' : req.url?.endsWith('messages') ? (body.stream ? 'messages-stream' : 'messages-basic') : req.url?.includes('responses') ? (body.stream ? 'responses-stream' : 'responses-basic') : 'embeddings-basic');
+    // The gateway rejects unknown fields, so tests pass the scenario in metadata.
+    const name = body.metadata?.test_scenario ?? (body.input === 'kips-test-scenario:missing' ? 'missing' : undefined) ?? (req.url?.endsWith('count_tokens') ? 'messages-count-tokens' : req.url?.endsWith('messages') ? (body.stream ? 'messages-stream' : 'messages-basic') : req.url?.includes('responses') ? (body.stream ? 'responses-stream' : 'responses-basic') : 'embeddings-basic');
     if (name === 'disconnect') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('event: ping\ndata: {}\n\n'); return; }
     const fixture = fixtures[name === 'missing' ? 'embeddings-basic' : name].response;
     if (fixture.sse) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(fixture.sse.join('\n\n') + '\n\n'); }
@@ -65,7 +66,7 @@ test('messages stream combines start and delta usage', async () => {
   const b = await row('messages'); assert.equal(b.status, 'settled'); assert.equal(b.input_tokens, '8'); assert.equal(b.output_tokens, '3'); assert.equal(b.charge, '11000000');
 });
 test('messages stream error releases hold', async () => {
-  const before = await credits(); const r = await app.inject({ method: 'POST', url: '/v1/messages', headers: auth(), payload: { ...payload('messages-stream'), test_scenario: 'messages-stream-error' } }); assert.equal(r.statusCode, 200); assert.match(r.body, /event: error/); assert.equal((await released('messages')).outcome, 'failed'); assert.equal(await credits(), before);
+  const before = await credits(); const r = await app.inject({ method: 'POST', url: '/v1/messages', headers: auth(), payload: { ...payload('messages-stream'), metadata: { test_scenario: 'messages-stream-error' } } }); assert.equal(r.statusCode, 200); assert.match(r.body, /event: error/); assert.equal((await released('messages')).outcome, 'failed'); assert.equal(await credits(), before);
 });
 test('count tokens requires auth and never bills', async () => {
   const count = (await f.database.query('SELECT count(*) FROM billing_reservation')).rows[0].count;
@@ -82,7 +83,7 @@ test('responses stream bills usage and records owner', async () => {
   const b = await row('responses'); assert.equal(b.status, 'settled'); assert.equal(b.charge, '11000000'); assert.equal(b.cached_tokens, '2'); assert.equal(b.reasoning_tokens, '1'); assert.equal((await f.database.query("SELECT user_id FROM responses_owner WHERE response_id='resp_1'")).rows[0].user_id, id);
 });
 test('response.failed releases hold', async () => {
-  const before = await credits(); const r = await app.inject({ method: 'POST', url: '/v1/responses', headers: auth(), payload: { ...payload('responses-stream'), test_scenario: 'responses-failed-stream' } }); assert.equal(r.statusCode, 200); assert.match(r.body, /response.failed/); assert.equal((await released('responses')).outcome, 'failed'); assert.equal(await credits(), before);
+  const before = await credits(); const r = await app.inject({ method: 'POST', url: '/v1/responses', headers: auth(), payload: { ...payload('responses-stream'), metadata: { test_scenario: 'responses-failed-stream' } } }); assert.equal(r.statusCode, 200); assert.match(r.body, /response.failed/); assert.equal((await released('responses')).outcome, 'failed'); assert.equal(await credits(), before);
 });
 test('another user cannot access or continue a response', async () => {
   const n = calls; const headers = { authorization: `Bearer ${otherKey}` };
@@ -106,13 +107,13 @@ test('zero balance rejects before upstream', async () => {
   const n = calls; const r = await app.inject({ method: 'POST', url: '/v1/embeddings', headers: { authorization: `Bearer ${otherKey}` }, payload: payload('embeddings-basic') }); assert.equal(r.statusCode, 402); assert.equal(calls, n);
 });
 test('missing usage returns 502 and releases hold', async () => {
-  const before = await credits(); const r = await app.inject({ method: 'POST', url: '/v1/embeddings', headers: auth(), payload: { ...payload('embeddings-basic'), test_scenario: 'missing' } }); assert.equal(r.statusCode, 502); assert.equal((await released('embeddings')).outcome, 'failed'); assert.equal(await credits(), before);
+  const before = await credits(); const r = await app.inject({ method: 'POST', url: '/v1/embeddings', headers: auth(), payload: { ...payload('embeddings-basic'), input: 'kips-test-scenario:missing' } }); assert.equal(r.statusCode, 502); assert.equal((await released('embeddings')).outcome, 'failed'); assert.equal(await credits(), before);
 });
 test('client disconnect cancels stream and releases hold', async () => {
   const before = await credits(); const address = await app.listen({ port: 0, host: '127.0.0.1' });
   await new Promise<void>((resolve, reject) => {
     const req = httpRequest(`${address}/v1/messages`, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' } }, res => { res.once('data', () => { res.destroy(); resolve(); }); });
-    req.on('error', reject); req.end(JSON.stringify({ ...payload('messages-stream'), test_scenario: 'disconnect' }));
+    req.on('error', reject); req.end(JSON.stringify({ ...payload('messages-stream'), metadata: { test_scenario: 'disconnect' } }));
   });
   const b = await released('messages'); assert.equal(b.outcome, 'interrupted'); assert.equal(b.cancelled, true); assert.equal(await credits(), before);
 });
