@@ -11,9 +11,14 @@ const fields: Record<AlertKind, string[]> = {
   overage_spike: ['tier', 'overageTokens'],
   test_failed: ['model', 'tier', 'error'],
 };
-const clean = (value: unknown) => String(value).replace(/(sk-|kips_|Bearer\s)[^\s]+/gi, '[redacted]').slice(0, 200);
+const clean = (value: unknown) => String(value)
+  .replace(/https?:\/\/[^\s/]*:[^\s/]*@/gi, '[redacted]@')
+  .replace(/(?:sk-|kips_|Bearer\s+|key=|token=)[^\s&]+/gi, '[redacted]')
+  .replace(/[A-Za-z0-9+/=_-]{32,}/g, '[redacted]')
+  .slice(0, 120);
+const safeError = (value: unknown) => typeof value === 'string' && /^(?:[A-Z][A-Z0-9_]{1,39}|[1-5][0-9]{2})$/.test(value) ? value : 'UPSTREAM_ERROR';
 export function formatAlert(kind: AlertKind, payload: AlertPayload): string {
-  return [kind.replace(/_/g, ' '), ...(fields[kind] ?? []).filter(key => typeof payload[key] === 'string' || typeof payload[key] === 'number').map(key => `${key}: ${clean(payload[key])}`)].join(' · ');
+  return [kind.replace(/_/g, ' '), ...(fields[kind] ?? []).filter(key => typeof payload[key] === 'string' || typeof payload[key] === 'number').map(key => `${key}: ${key === 'error' ? safeError(payload[key]) : clean(payload[key])}`)].join(' · ');
 }
 export function createAlertService({ database, telegram, now = () => new Date() }: { database: Pool; telegram?: { botToken: string; chatId: string; baseURL?: string; fetchImpl?: typeof fetch }; now?: () => Date }) {
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -25,6 +30,7 @@ export function createAlertService({ database, telegram, now = () => new Date() 
       const value = payload[key];
       if (typeof value === 'number' && Number.isFinite(value)) return [[key, value]];
       if (typeof value !== 'string') return [];
+      if (key === 'error') return [[key, safeError(value)]];
       if (key === 'customerEmailMasked' && !/^[^@\s]\*{3}@[^@\s]\*{3}\.[a-z.]+$/i.test(value)) return [[key, '[masked]']];
       return [[key, clean(value)]];
     }));

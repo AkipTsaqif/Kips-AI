@@ -17,6 +17,15 @@ import {
   maskEmail,
 } from '../../apps/api/src/notify/triggers.js';
 
+test('alert formatting redacts secrets and limits free text', () => {
+  const text = formatAlert('model_degraded', { model: `https://user:pass@example.com ${'a'.repeat(40)} sk-secret kips-secret Bearer secret key=secret token=secret ${'!'.repeat(130)}`, error: 'sensitive details' });
+  assert(!text.includes('secret'));
+  assert(!text.includes('user:pass'));
+  assert(!text.includes('a'.repeat(40)));
+  assert(text.includes('UPSTREAM_ERROR'));
+  assert(text.length < 180);
+});
+
 type TelegramRequest = {
   path: string;
   body: Record<string, unknown>;
