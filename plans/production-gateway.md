@@ -90,8 +90,8 @@ Shared UI touchpoints (routes/nav in `apps/web/src/routes.ts`, `Workspace.tsx`, 
 - SMTP mailer `auth/mail.ts`; Google provider `auth/auth.ts`.
 
 ## Steps
-- [ ] S0 Merge `restructure/portal-ui` → `development` (no conflicts expected), push; branch `feat/production-gateway`.
-- [ ] S1 Foundation A1–A4 (one worker, sequential): app split (no behavior change, all tests green) → contracts → migration 013 + bootstrap v13 → billing store v2 + tests → UI route placeholders.
+- [x] S0 Merge `restructure/portal-ui` → `development` (no conflicts expected), push; branch `feat/production-gateway`.
+- [x] S1 Foundation A1–A4 (one worker, sequential): app split (no behavior change, all tests green) → contracts → migration 013 + bootstrap v13 → billing store v2 + tests → UI route placeholders.
 - [ ] S2 Launch P1–P9 in parallel worktrees (max 6 concurrent; P2+P6 small, can run first wave with P1, P5, P7, P8; P3, P4, P9 second wave once P1's upstream client lands since they reuse it).
 - [ ] S3 Review each package diff against its acceptance tests; merge in order; full suite after each merge.
 - [ ] S4 Conformance + soak + security review; fix loop (fresh worker per failure, max 5 attempts).
