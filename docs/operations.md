@@ -153,6 +153,8 @@ In **Owner payments**:
 2. Set the WhatsApp confirmation number.
 3. Save the changes.
 
+For the optional SumoPod QRIS gateway, see [SumoPod payments](payments-sumopod.md). It covers the provider variables, webhook setup, fee shortfalls, reconciliation, and switching back to manual payments.
+
 In **Owner pricing**:
 
 1. Set the IDR-to-credit rate for each tier.

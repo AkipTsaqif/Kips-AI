@@ -16,6 +16,7 @@
     "test:payments": "sh tests/payments/run.sh && npm run test:reconciliation && npm run test:manual",
     "test:sumopod:webhook": "sh tests/scripts/disposable-db.sh sumopod-webhook",
     "test:sumopod": "sh tests/scripts/disposable-db.sh sumopod",
+    "test:sumopod:sandbox": "tsx tests/sumopod/sandbox.ts",
     "test:topup-rate": "sh tests/scripts/disposable-db.sh topup-rate",
     "test:manual": "tsx --test tests/payments/qris.test.ts && sh tests/scripts/disposable-db.sh manual && sh tests/scripts/disposable-db.sh manual-flow",
     "test:reconciliation": "sh tests/scripts/disposable-db.sh reconciliation",

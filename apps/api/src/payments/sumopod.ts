@@ -12,10 +12,10 @@ export function sumopodSurcharge(baseIdr: number, fees: SumoPodFees): number {
   return Number(result);
 }
 
-export async function createPayment(config: SumoPodConfig, order: { id: string; amountIdr: number }): Promise<SumoPodPayment> {
+export async function createPayment(config: SumoPodConfig, order: { id: string; amountIdr: number }, fetchImpl: typeof fetch = globalThis.fetch): Promise<SumoPodPayment> {
   try {
     const returnUrl = `${config.returnBaseUrl}/top-up?order=${encodeURIComponent(order.id)}`;
-    const response = await fetch(new URL('/api/v1/payments', config.baseUrl), {
+    const response = await fetchImpl(new URL('/api/v1/payments', config.baseUrl), {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Api-Key': config.apiKey }, signal: AbortSignal.timeout(config.timeoutMs),
       body: JSON.stringify({ order_id: order.id, amount: order.amountIdr, currency: 'IDR', expires_in_hours: 1, success_return_url: returnUrl, cancel_return_url: returnUrl, payment_method_type_code: 'QRIS' }),
     });
