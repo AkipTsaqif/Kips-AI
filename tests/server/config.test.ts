@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { loadConfig } from '../../apps/api/src/config.js';
 
 const valid = { KIPS_PUBLIC_URL: 'https://kips.example.com', DATABASE_URL: 'postgres://localhost/test', KIPS_AUTH_SECRET: 'a'.repeat(32), KIPS_UPSTREAM_SECRET: 'b'.repeat(32), KIPS_OWNER_EMAIL: 'owner@example.com' };
@@ -58,11 +59,14 @@ test('validates SumoPod provider, exact fees and timeout boundaries', () => {
   assert.equal(defaults.paymentProvider, 'manual');
   assert.equal(defaults.sumopod.baseUrl, 'https://api-pay-sandbox.sumopod.com');
   assert.equal(defaults.sumopod.feeBps, 130); assert.equal(defaults.sumopod.leewayBps, 50); assert.equal(defaults.sumopod.fixedIdr, 0); assert.equal(defaults.sumopod.timeoutMs, 10000);
-  const config = loadConfig({ ...valid, KIPS_SUMOPOD_API_KEY: 'fixture', KIPS_SUMOPOD_FEE_PCT: '1.30', KIPS_SUMOPOD_LEEWAY_PCT: '0.05', KIPS_SUMOPOD_TIMEOUT_MS: '1' });
+  const config = loadConfig({ ...valid, KIPS_SUMOPOD_API_KEY: 'fixture', KIPS_SUMOPOD_WEBHOOK_SECRET: `whsec_${randomBytes(32).toString('base64')}`, KIPS_SUMOPOD_FEE_PCT: '1.30', KIPS_SUMOPOD_LEEWAY_PCT: '0.05', KIPS_SUMOPOD_TIMEOUT_MS: '1' });
   assert.equal(config.paymentProvider, 'sumopod');
   assert.equal(config.sumopod.feeBps, 130); assert.equal(config.sumopod.leewayBps, 5); assert.equal(config.sumopod.timeoutMs, 1);
   assert.equal(loadConfig({ ...valid, KIPS_SUMOPOD_TIMEOUT_MS: '10000' }).sumopod.timeoutMs, 10000);
   assert.throws(() => loadConfig({ ...valid, KIPS_PAYMENT_PROVIDER: 'sumopod' }), /KIPS_SUMOPOD_API_KEY/);
+  assert.throws(() => loadConfig({ ...valid, KIPS_SUMOPOD_API_KEY: 'fixture' }), /KIPS_SUMOPOD_WEBHOOK_SECRET/);
+  for (const secret of ['', 'whsec_short', 'whsec_not-base64!']) assert.throws(() => loadConfig({ ...valid, KIPS_PAYMENT_PROVIDER: 'sumopod', KIPS_SUMOPOD_API_KEY: 'fixture', KIPS_SUMOPOD_WEBHOOK_SECRET: secret }), /KIPS_SUMOPOD_WEBHOOK_SECRET/);
+  assert.equal(loadConfig({ ...valid, KIPS_PAYMENT_PROVIDER: 'sumopod', KIPS_SUMOPOD_API_KEY: 'fixture', KIPS_SUMOPOD_WEBHOOK_SECRET: `whsec_${randomBytes(32).toString('base64')}` }).paymentProvider, 'sumopod');
   for (const value of ['-1', '1.234', '101', '999999999999999999999']) assert.throws(() => loadConfig({ ...valid, KIPS_SUMOPOD_FEE_PCT: value }), /KIPS_SUMOPOD_FEE_PCT/);
   for (const value of ['0', '10001', '-1']) assert.throws(() => loadConfig({ ...valid, KIPS_SUMOPOD_TIMEOUT_MS: value }), /KIPS_SUMOPOD_TIMEOUT_MS/);
 });

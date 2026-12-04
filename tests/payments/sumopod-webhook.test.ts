@@ -141,12 +141,33 @@ test('SumoPod webhook integration', async t => {
       fake.configure({ expiresAt: new Date(Date.now() + 1000).toISOString() });
       const event = await createOrder(); fake.configure({});
       await new Promise(resolve => setTimeout(resolve, 1100));
+      const latePaidAt = new Date().toISOString();
       const before = await f.database.query('SELECT * FROM customer_tier_balance WHERE user_id=$1 ORDER BY tier', [row.user_id]);
-      const id = randomUUID(); assert.equal((await deliver(event, id)).status, 200);
+      const id = randomUUID();
+      assert.equal((await deliver({ ...event, data: { ...event.data, paid_at: latePaidAt } }, id)).status, 200);
       assert.deepEqual((await f.database.query('SELECT status, ledger_id FROM payment_order WHERE id=$1', [event.data.order_id])).rows[0], { status: 'pending', ledger_id: null });
       assert.equal((await f.database.query('SELECT reason FROM payment_reconciliation WHERE order_id=$1', [event.data.order_id])).rows[0].reason, 'late');
       assert.deepEqual((await f.database.query('SELECT * FROM customer_tier_balance WHERE user_id=$1 ORDER BY tier', [row.user_id])).rows, before.rows);
       assert.equal((await f.database.query('SELECT count(*)::int AS n FROM payment_webhook_event WHERE svix_id=$1', [id])).rows[0].n, 1);
+    });
+    await t.test('on-time payment credits after expiry delivery', async () => {
+      const expiresAt = new Date(Date.now() + 1000).toISOString();
+      fake.configure({ expiresAt });
+      const paidAt = new Date().toISOString();
+      const event = await createOrder(); fake.configure({});
+      const created = (await f.database.query('SELECT * FROM payment_order WHERE id=$1', [event.data.order_id])).rows[0];
+      assert.ok(Date.parse(paidAt) <= created.expires_at.getTime());
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      const before = (await f.database.query("SELECT credits FROM customer_tier_balance WHERE user_id=$1 AND tier='premium'", [row.user_id])).rows[0].credits;
+      const id = randomUUID();
+      assert.equal((await deliver({ ...event, data: { ...event.data, paid_at: paidAt } }, id)).status, 200);
+      const paid = (await f.database.query('SELECT status, ledger_id FROM payment_order WHERE id=$1', [event.data.order_id])).rows[0];
+      assert.equal(paid.status, 'paid');
+      const ledger = (await f.database.query("SELECT amount FROM billing_ledger WHERE id=$1 AND kind='funding'", [paid.ledger_id])).rows;
+      assert.equal(ledger.length, 1);
+      assert.equal(ledger[0].amount, created.credits);
+      assert.equal((await f.database.query("SELECT credits FROM customer_tier_balance WHERE user_id=$1 AND tier='premium'", [row.user_id])).rows[0].credits, (BigInt(before) + BigInt(created.credits)).toString());
+      assert.equal((await f.database.query('SELECT count(*)::int AS n FROM payment_reconciliation WHERE order_id=$1', [event.data.order_id])).rows[0].n, 0);
     });
     await t.test('same-tier held reservation causes balance overflow reconciliation', async () => {
       const event = await createOrder();

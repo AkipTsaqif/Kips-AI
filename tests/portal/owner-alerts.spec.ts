@@ -4,7 +4,7 @@ const session = { user: { id: 'owner', email: 'owner@example.test' }, session: {
 
 type FixtureAlert = {
   id: string;
-  kind: 'model_degraded' | 'upstream_unreachable' | 'payment_waiting' | 'negative_balance' | 'overage_spike' | 'test_failed';
+  kind: 'model_degraded' | 'upstream_unreachable' | 'payment_waiting' | 'negative_balance' | 'overage_spike' | 'test_failed' | 'payment_fee_shortfall';
   dedupe_key: string;
   payload: Record<string, unknown>;
   created_at: string;
@@ -128,6 +128,28 @@ test('owner reviews, acknowledges, and filters alerts', async ({ page }) => {
   await expect(page.getByTestId('alert-alert-new')).toContainText('Acknowledged');
   expect(requests).toContainEqual({ method: 'GET', path: '/api/owner/alerts?include=all' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('owner displays payment fee shortfall details', async ({ page }) => {
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: session });
+    if (path === '/api/account') return route.fulfill({ json: ownerAccount() });
+    if (path === '/api/owner/alerts') return route.fulfill({ json: { alerts: [{
+      id: 'alert-fee-shortfall', kind: 'payment_fee_shortfall', dedupe_key: 'KP-ABCD1234',
+      payload: { orderReference: 'KP-ABCD1234', feeIdr: 300, surchargeIdr: 200 },
+      created_at: '2025-01-02T00:00:00Z', acknowledged_at: null, telegram_sent_at: null, telegram_attempts: 0,
+    }] } });
+    if (path === '/api/owner/alert-settings') return route.fulfill({ json: { current: null, defaults: { overageSpikeTokens: 100000, overageAlertsEnabled: true, negativeBalanceAlertsEnabled: true } } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/owner/alerts');
+  const alert = page.getByTestId('alert-alert-fee-shortfall');
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText('payment fee shortfall');
+  await expect(alert).toContainText('KP-ABCD1234');
+  await expect(alert).toContainText('feeIdr: 300');
+  await expect(alert).toContainText('surchargeIdr: 200');
 });
 
 test('owner alerts disappear when the session changes during revalidation', async ({ page }) => {
