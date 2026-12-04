@@ -155,6 +155,14 @@ In **Owner payments**:
 
 For the optional SumoPod QRIS gateway, see [SumoPod payments](payments-sumopod.md). It covers the provider variables, webhook setup, fee shortfalls, reconciliation, and switching back to manual payments.
 
+### Review payments that need attention
+
+Open **Owner payments → Needs review** for manual and SumoPod items. Check **Open** for items that need a decision and **Resolved** for past decisions. Each new item raises `payment_needs_review` after commit, on the dashboard and in Telegram if configured.
+
+Review the payment evidence before you act. Use **Credit tokens** only for an eligible `late` or `balance_overflow` item. If the balance still overflows, the item stays open. Use **Dismiss** for any open item and enter a note of 1–500 characters. For a `mismatch`, refund or contact the customer first. These items are dismiss-only.
+
+Kips stores each decision in an append-only record. For SumoPod details, see [Owner reconciliation](payments-sumopod.md#owner-reconciliation).
+
 In **Owner pricing**:
 
 1. Set the IDR-to-credit rate for each tier.

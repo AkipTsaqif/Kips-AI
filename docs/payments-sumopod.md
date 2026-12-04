@@ -1,7 +1,8 @@
 # SumoPod payments
 
 SumoPod is an optional QRIS payment provider. Manual QRIS and WhatsApp remain
-the fallback. Kips credits the customer only after a verified SumoPod webhook.
+the fallback. Kips credits eligible payments after a verified SumoPod webhook.
+An owner can also credit eligible reconciliation items after review.
 
 ## How the payment works
 
@@ -114,15 +115,28 @@ responses do not credit an order.
 
 ## Owner reconciliation
 
-Review the owner SumoPod table (Owner payments). Kips has no owner page for
-reconciliation records yet: query the `payment_reconciliation` table in the
-database (`provider = 'sumopod'`, columns `order_id`, `amount_idr`, `reason`,
-`created_at`). Compare the
-SumoPod payment ID, order ID, payable amount, `paid_at`, fee, net amount, and
-settlement status with the Kips order. Resolve mismatches, late payments,
-balance overflows, and fee shortfalls by hand with the customer. Do not credit a
-customer from an unverified or mismatched callback.
-After a fee shortfall, check the real QRIS fee in SumoPod and update
+Open **Owner payments → Needs review**. Use **Open** for unresolved items and
+**Resolved** for past decisions. Kips raises `payment_needs_review` after the
+database commit for each new item. The alert appears on the dashboard and in
+Telegram if configured. Repeated items with the same provider, order, amount,
+currency, and reason do not create another item.
+
+1. Compare the SumoPod payment ID, order ID, payable amount, `paid_at`, fee,
+   net amount, and settlement status with the Kips order.
+2. For an eligible `late` or `balance_overflow` item, select **Credit tokens**.
+   The order must exist, match the provider and amount, and not be paid.
+3. If the balance still exceeds its limit, the credit fails and the item stays
+   open. A SumoPod order marked `failed` or `expired` can become paid.
+4. To dismiss any open item, select **Dismiss** and enter a note of 1–500
+   characters. For example, enter `refunded` or `duplicate`.
+5. For a `mismatch`, refund or contact the customer first. A `mismatch` item
+   can only be dismissed. Do not credit an unverified or mismatched callback.
+
+A successful credit adds the order's tokens to its tier once. Kips stores each
+decision with the owner, time, action, note, and ledger entry where applicable.
+These records are append-only and cannot be edited.
+
+After a fee shortfall, check the real QRIS fee in SumoPod. Update
 `KIPS_SUMOPOD_FEE_PCT`, `KIPS_SUMOPOD_FEE_FIXED_IDR`, or
 `KIPS_SUMOPOD_LEEWAY_PCT` before the next payment.
 
