@@ -14,6 +14,7 @@ export function createAlertTriggers(alerts: AlertSink) {
   return {
     onModelDegraded: (model: string, tier: string, failures: number, error: string) => alerts.raise('model_degraded', JSON.stringify([model, tier]), { model, tier, consecutiveFailures: failures, error }),
     onUpstreamUnreachable: (tier: string, error: string) => alerts.raise('upstream_unreachable', tier, { tier, error }),
+    onPaymentFeeShortfall: (orderReference: string, feeIdr: number, surchargeIdr: number) => alerts.raise('payment_fee_shortfall', orderReference, { orderReference, feeIdr, surchargeIdr }),
     onPaymentWaiting: (orderReference: string, amountIdr: number, customerEmailMasked: string) => alerts.raise('payment_waiting', orderReference, { orderReference, amountIdr, customerEmailMasked: customerEmailMasked.includes('*') ? customerEmailMasked : maskEmail(customerEmailMasked) }),
     onNegativeBalance: (userId: string, emailMasked: string, tier: string, balance: number) => alerts.raise('negative_balance', JSON.stringify([userId, tier]), { customerEmailMasked: emailMasked, tier, balance }),
     onOverageSpike: (userId: string, tier: string, overageTokens: number) => alerts.raise('overage_spike', JSON.stringify([userId, tier]), { tier, overageTokens }),

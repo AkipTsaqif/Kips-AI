@@ -30,6 +30,8 @@ before(async () => {
     await db.query(await readFile('db/migrations/017_alert_settings.sql', 'utf8'));
     await db.query(await readFile('db/migrations/018_model_overhead.sql', 'utf8'));
     await db.query(await readFile('db/migrations/019_sumopod.sql', 'utf8'));
+    await db.query(await readFile('db/migrations/020_sumopod_transitions.sql', 'utf8'));
+      await db.query(await readFile('db/migrations/021_payment_fee_shortfall.sql', 'utf8'));
   await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true)`);
 });
 

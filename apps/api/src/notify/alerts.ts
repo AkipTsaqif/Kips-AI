@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 
-export type AlertKind = 'model_degraded' | 'upstream_unreachable' | 'payment_waiting' | 'negative_balance' | 'overage_spike' | 'test_failed';
+export type AlertKind = 'model_degraded' | 'upstream_unreachable' | 'payment_waiting' | 'negative_balance' | 'overage_spike' | 'test_failed' | 'payment_fee_shortfall';
 export type AlertPayload = Record<string, unknown>;
 const fields: Record<AlertKind, string[]> = {
   model_degraded: ['model', 'tier', 'consecutiveFailures', 'error'],
   upstream_unreachable: ['tier', 'error'],
+  payment_fee_shortfall: ['orderReference', 'feeIdr', 'surchargeIdr'],
   payment_waiting: ['orderReference', 'amountIdr', 'customerEmailMasked'],
   negative_balance: ['tier', 'balance', 'customerEmailMasked'],
   overage_spike: ['tier', 'overageTokens'],

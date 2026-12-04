@@ -42,7 +42,7 @@ export type CreateAppOptions = {
   // Without it the owner Models page is disabled and the fixture/env route is used.
   upstreamSecret?: string;
   upstreamFetch?: typeof fetch;
-  alerts?: Pick<ReturnType<typeof import('./notify/triggers.js').createAlertTriggers>, 'onNegativeBalance' | 'onOverageSpike' | 'onPaymentWaiting'>;
+  alerts?: Pick<ReturnType<typeof import('./notify/triggers.js').createAlertTriggers>, 'onNegativeBalance' | 'onOverageSpike' | 'onPaymentWaiting' | 'onPaymentFeeShortfall'>;
   onDegraded?: (model: string, tier: Tier, failures: number, error: string) => Promise<unknown>;
 };
 

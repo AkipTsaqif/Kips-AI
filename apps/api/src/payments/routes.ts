@@ -7,6 +7,7 @@ import { TIERS, type Tier } from '../gateway/upstream.js';
 
 export type PaymentGateway = {
   provider: string;
+  webhookSecret?: string;
   fees?: SumoPodFees;
   // Only return authenticated successful confirmations. Never trust customer input.
   verify(request: FastifyRequest): Promise<{ provider: string; orderId: string; amountIdr: string; currency: string } | null>;
@@ -42,6 +43,24 @@ export function defaultTopupRate(creditsPerIdr: bigint): number | null {
   if (numerator % creditsPerIdr !== 0n) return null;
   const rate = numerator / creditsPerIdr;
   return rate <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(rate) : null;
+}
+
+/** Credit an order while its row is locked in the caller's transaction. */
+export async function creditPaymentOrder(client: PoolClient, row: { id: string; user_id: string; tier: Tier; credits: string }, payment?: { fee: number; net: number; status: string; paidAt: string }): Promise<boolean> {
+  // Match the billing store's lock order for regular balances.
+  if (row.tier === 'regular') await client.query('SELECT credits FROM customer_balance WHERE user_id=$1 FOR UPDATE', [row.user_id]);
+  const balance = await client.query('SELECT credits FROM customer_tier_balance WHERE user_id=$1 AND tier=$2 FOR UPDATE', [row.user_id, row.tier]);
+  if (!balance.rowCount) throw new Error('Account not found');
+  const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held' AND tier=$2", [row.user_id, row.tier]);
+  if (BigInt(balance.rows[0].credits) + BigInt(holds.rows[0].amount) + BigInt(row.credits) > MAX_UNITS) {
+    return false;
+  }
+  const ledgerId = randomUUID();
+  await client.query("INSERT INTO billing_ledger (id,user_id,amount,kind,tier) VALUES ($1,$2,$3,'funding',$4)", [ledgerId, row.user_id, row.credits, row.tier]);
+  await client.query('UPDATE customer_tier_balance SET credits=credits+$1 WHERE user_id=$2 AND tier=$3', [row.credits, row.user_id, row.tier]);
+  if (row.tier === 'regular') await client.query('UPDATE customer_balance SET credits=credits+$1 WHERE user_id=$2', [row.credits, row.user_id]);
+  await client.query("UPDATE payment_order SET status='paid',ledger_id=$1,provider_fee_idr=COALESCE($3,provider_fee_idr),provider_net_idr=COALESCE($4,provider_net_idr),provider_status=COALESCE($5,provider_status),paid_at=COALESCE($6::timestamptz,paid_at) WHERE id=$2", [ledgerId, row.id, payment?.fee ?? null, payment?.net ?? null, payment?.status ?? null, payment?.paidAt ?? null]);
+  return true;
 }
 
 export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, options) => {
@@ -163,20 +182,10 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
         await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
       }
       if (row.status === 'pending') {
-        // Match the billing store's lock order for regular balances.
-        if (row.tier === 'regular') await client.query('SELECT credits FROM customer_balance WHERE user_id=$1 FOR UPDATE', [row.user_id]);
-        const balance = await client.query('SELECT credits FROM customer_tier_balance WHERE user_id=$1 AND tier=$2 FOR UPDATE', [row.user_id, row.tier]);
-        if (!balance.rowCount) throw new Error('Account not found');
-        const holds = await client.query("SELECT COALESCE(SUM(hold_amount::numeric),0)::text AS amount FROM billing_reservation WHERE user_id=$1 AND status='held' AND tier=$2", [row.user_id, row.tier]);
-        if (BigInt(balance.rows[0].credits) + BigInt(holds.rows[0].amount) + BigInt(row.credits) > MAX_UNITS) {
+        if (!await creditPaymentOrder(client, row)) {
           await recordReconciliation(client, confirmation, 'balance_overflow');
           await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
         }
-        const ledgerId = randomUUID();
-        await client.query("INSERT INTO billing_ledger (id,user_id,amount,kind,tier) VALUES ($1,$2,$3,'funding',$4)", [ledgerId, row.user_id, row.credits, row.tier]);
-        await client.query('UPDATE customer_tier_balance SET credits=credits+$1 WHERE user_id=$2 AND tier=$3', [row.credits, row.user_id, row.tier]);
-        if (row.tier === 'regular') await client.query('UPDATE customer_balance SET credits=credits+$1 WHERE user_id=$2', [row.credits, row.user_id]);
-        await client.query("UPDATE payment_order SET status='paid',ledger_id=$1 WHERE id=$2", [ledgerId, row.id]);
       }
       await client.query('COMMIT'); return { status: 'paid' };
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }

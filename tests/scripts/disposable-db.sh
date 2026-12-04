@@ -16,6 +16,7 @@ case "$suite" in
   topup-rate) testpath=payments/topup-rate ;;
   migrate) testpath=server/migrate ;;
   sumopod) testpath=payments/sumopod ;;
+  sumopod-webhook) testpath=payments/sumopod-webhook ;;
   manual) testpath=payments/manual ;;
   manual-flow) testpath=e2e/manual-payments ;;
   reconciliation) testpath=payments/reconciliation ;;

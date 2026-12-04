@@ -1,5 +1,6 @@
 import { createShopeePayManualGateway } from './payments/shopeepay.js';
 import { MANUAL_MATCH_WINDOW, manualShopeePayRoutes } from './payments/manual.js';
+import { sumopodWebhookRoutes } from './payments/sumopod-webhook.js';
 import { paymentRoutes } from './payments/routes.js';
 import Fastify, { type FastifyHttpOptions } from 'fastify';
 import type { Server } from 'node:http';
@@ -78,6 +79,7 @@ export function createApp(options: CreateAppOptions) {
     if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
     app.register(paymentRoutes, { ...terms, database: ctx.database, baseURL: ctx.baseURL, sessionUser,
       gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload ?? null, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null, MANUAL_MATCH_WINDOW) : gateway });
+    if (gateway?.provider === 'sumopod') app.register(sumopodWebhookRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId(), alerts: ctx.alerts, secret: gateway.webhookSecret ?? '' });
     if (manualShopeePay) app.register(manualShopeePayRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId(), alerts: ctx.alerts });
   }
 

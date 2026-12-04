@@ -1,7 +1,7 @@
 import type { PaymentGateway } from './routes.js';
 
 export type SumoPodFees = { feeBps: number; fixedIdr: number; leewayBps: number };
-export type SumoPodConfig = SumoPodFees & { baseUrl: string; apiKey: string; timeoutMs: number; returnBaseUrl: string };
+export type SumoPodConfig = SumoPodFees & { baseUrl: string; apiKey: string; timeoutMs: number; returnBaseUrl: string; webhookSecret?: string };
 export type SumoPodPayment = { kind: 'link'; url: string; paymentId: string; expiresAt: string; fee: number; netAmount: number; status: string };
 
 export function sumopodSurcharge(baseIdr: number, fees: SumoPodFees): number {
@@ -31,5 +31,5 @@ export async function createPayment(config: SumoPodConfig, order: { id: string; 
 }
 
 export function createSumoPodGateway(config: SumoPodConfig): PaymentGateway {
-  return { provider: 'sumopod', fees: { feeBps: config.feeBps, fixedIdr: config.fixedIdr, leewayBps: config.leewayBps }, verify: async () => null, instructions: async order => JSON.stringify(await createPayment(config, order)) };
+  return { provider: 'sumopod', webhookSecret: config.webhookSecret, fees: { feeBps: config.feeBps, fixedIdr: config.fixedIdr, leewayBps: config.leewayBps }, verify: async () => null, instructions: async order => JSON.stringify(await createPayment(config, order)) };
 }
