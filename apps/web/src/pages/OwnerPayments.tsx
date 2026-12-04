@@ -1,3 +1,4 @@
+import { ReconciliationReview } from './ReconciliationReview.js';
 import jsQR from 'jsqr';
 import { Upload } from 'lucide-react';
 import { DataTable } from '../ui/data-table.js';
@@ -285,6 +286,7 @@ export function OwnerPayments({session, error, checking, boundary}: VerifiedPort
     <div className="min-w-0 space-y-6">
       <PageHeader title="Payment approvals" description={provider === 'sumopod' ? 'Review SumoPod payments.' : "Match incoming ShopeePay payments by amount, then add the customer's tokens."} />
       {(error || providerError) && <Notice variant="error">{error || providerError}</Notice>}
+      <ReconciliationReview boundary={boundary} />
       {provider === 'sumopod' && <ProviderOrders boundary={boundary} />}
       {provider === 'manual' && <><Orders boundary={boundary} /><PaymentContact boundary={boundary} /><MerchantQris boundary={boundary} /></>}
     </div>

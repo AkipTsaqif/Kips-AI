@@ -102,6 +102,8 @@ export type OwnerProviderOrder = { id: string; reference: string; userId: string
 export type OwnerProviderOrders = { orders: OwnerProviderOrder[]; nextCursor: string | null };
 export type OwnerPaymentOrder = { tier?: Tier; orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
 export type OwnerPaymentOrders = { items: OwnerPaymentOrder[]; nextCursor?: string | null };
+export type ReconciliationItem = { id: string; reason: 'mismatch' | 'late' | 'balance_overflow'; provider: string; orderId: string; orderReference: string; amountIdr: number; currency: string; createdAt: string; order: null | { status: string; tier: Tier; credits: string; amountIdr: number; userId: string; email: string }; canCredit: boolean; resolution: null | { action: 'credited' | 'dismissed'; note: string | null; ledgerId: string | null; resolvedBy: string; resolvedAt: string } };
+export type ReconciliationPage = Page<ReconciliationItem>;
 
 export class ApiError extends Error {
   status: number;
@@ -188,6 +190,9 @@ export const api = {
   setOwnerPaymentContact: (whatsappNumber: string) => request<{ whatsappNumber: string | null }>('/api/owner/payment-contact', 'POST', { whatsappNumber }),
   orders: (cursor?: string) => request<Page<Order>>(page('/api/payments/orders', cursor)),
   calls: (cursor?: string) => request<Page<Call>>(page('/api/history/calls', cursor)),
+  ownerReconciliation: (state: 'open' | 'resolved', cursor?: string) => request<ReconciliationPage>(`/api/owner/payments/reconciliation?state=${state}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  creditReconciliation: (id: string) => request<ReconciliationItem>(`/api/owner/payments/reconciliation/${encodeURIComponent(id)}/credit`, 'POST', {}),
+  dismissReconciliation: (id: string, note: string) => request<ReconciliationItem>(`/api/owner/payments/reconciliation/${encodeURIComponent(id)}/dismiss`, 'POST', { note }),
   ownerProviderOrders: (cursor?: string) => request<OwnerProviderOrders>(`/api/owner/payments/provider-orders${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
   ownerPaymentOrders: (cursor?: string) => request<OwnerPaymentOrders>(page('/api/owner/payments/orders', cursor)),
   approveOwnerOrder: (orderId: string, amountIdr: number, transactionRef?: string) => request<{status: string}>(`/api/owner/payments/orders/${encodeURIComponent(orderId)}/approve`, 'POST', transactionRef ? { amountIdr, transactionRef } : { amountIdr }),
