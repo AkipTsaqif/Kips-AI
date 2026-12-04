@@ -83,6 +83,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const provider = env.KIPS_PAYMENT_PROVIDER ?? (env.KIPS_SUMOPOD_API_KEY ? 'sumopod' : 'manual');
   if (!['manual', 'sumopod'].includes(provider)) throw new Error('Invalid KIPS_PAYMENT_PROVIDER');
   if (provider === 'sumopod' && !env.KIPS_SUMOPOD_API_KEY) throw new Error('KIPS_SUMOPOD_API_KEY is required');
+  // Without the signing secret every payment confirmation would be rejected and paid
+  // customers would never receive tokens, so refuse to start instead.
+  if (provider === 'sumopod' && !/^whsec_[A-Za-z0-9+/]{16,}={0,2}$/.test(env.KIPS_SUMOPOD_WEBHOOK_SECRET ?? '')) throw new Error('KIPS_SUMOPOD_WEBHOOK_SECRET is required (the whsec_... signing secret from SumoPod webhook settings)');
   function basisPoints(name: string, fallback: string): number {
     const value = env[name] ?? fallback;
     if (!/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error(`${name} must have at most two decimal places`);

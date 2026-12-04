@@ -51,7 +51,10 @@ export const sumopodWebhookRoutes: FastifyPluginAsync<Options> = async (app, opt
         const reconcile = async (reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), 'sumopod', d.order_id, String(d.amount), typeof d.currency === 'string' ? d.currency : 'IDR', reason]);
         if (mismatch) await reconcile('mismatch');
         else if (event.event_type === 'payment.completed' && row.status !== 'paid') {
-          if (row.status !== 'pending' || row.expires_at <= new Date()) await reconcile('late');
+          // Lateness uses SumoPod's signed paid_at, not delivery time: SumoPod retries
+          // deliveries for hours, so a payment made in time must still be credited
+          // when Kips was briefly unavailable.
+          if (row.status !== 'pending' || Date.parse(d.paid_at as string) > row.expires_at.getTime()) await reconcile('late');
           else if (!await creditPaymentOrder(client, row, { fee: d.fee as number, net: d.net_amount as number, status: d.status as string, paidAt: d.paid_at as string })) await reconcile('balance_overflow');
           else if ((d.fee as number) > Number(row.surcharge_idr)) shortfall = { reference: orderReference(row.id), fee: d.fee as number, surcharge: Number(row.surcharge_idr) };
         } else if (row.status === 'pending' && (event.event_type === 'payment.failed' || event.event_type === 'payment.expired')) {
