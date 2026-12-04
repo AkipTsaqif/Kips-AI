@@ -37,13 +37,16 @@ const base = SYNTHETIC_MERCHANT_QRIS.slice(0, -8).replace('5915SYNTHETIC STORE',
 const merchant = withCrc(base);
 
 test('bootstrap upgrades v7, preserves orders, is repeatable and detects existing 008', async () => {
-  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular' });
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 18);
+  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular', base_amount_idr: null, surcharge_idr: null, provider_payment_id: null, provider_link_url: null, provider_fee_idr: null, provider_net_idr: null, provider_status: null, paid_at: null });
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 19);
   await prepare(f.database);
+  await f.database.query('UPDATE kips_local_rehearsal SET version=18');
+  await prepare(f.database);
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 19);
   await f.database.query('UPDATE kips_local_rehearsal SET version=7');
   await prepare(f.database);
-  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 18);
-  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular' });
+  assert.equal((await f.database.query('SELECT version FROM kips_local_rehearsal')).rows[0].version, 19);
+  assert.deepEqual((await f.database.query("SELECT * FROM payment_order WHERE id='legacy-o'")).rows[0], { ...legacyOrder, unique_code_idr: 0, tier: 'regular', base_amount_idr: null, surcharge_idr: null, provider_payment_id: null, provider_link_url: null, provider_fee_idr: null, provider_net_idr: null, provider_status: null, paid_at: null });
 });
 
 test('owner QRIS configuration validates, audits and applies only to new orders', async () => {

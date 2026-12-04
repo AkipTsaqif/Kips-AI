@@ -52,3 +52,17 @@ test('requires complete Telegram settings', () => {
   assert.throws(() => loadConfig({ ...valid, TELEGRAM_BOT_TOKEN: 'token' }), /TELEGRAM/);
   assert.deepEqual(loadConfig({ ...valid, TELEGRAM_BOT_TOKEN: 'token', TELEGRAM_CHAT_ID: 'chat' }).telegram, { botToken: 'token', chatId: 'chat' });
 });
+
+test('validates SumoPod provider, exact fees and timeout boundaries', () => {
+  const defaults = loadConfig(valid);
+  assert.equal(defaults.paymentProvider, 'manual');
+  assert.equal(defaults.sumopod.baseUrl, 'https://api-pay-sandbox.sumopod.com');
+  assert.equal(defaults.sumopod.feeBps, 130); assert.equal(defaults.sumopod.leewayBps, 50); assert.equal(defaults.sumopod.fixedIdr, 0); assert.equal(defaults.sumopod.timeoutMs, 10000);
+  const config = loadConfig({ ...valid, KIPS_SUMOPOD_API_KEY: 'fixture', KIPS_SUMOPOD_FEE_PCT: '1.30', KIPS_SUMOPOD_LEEWAY_PCT: '0.05', KIPS_SUMOPOD_TIMEOUT_MS: '1' });
+  assert.equal(config.paymentProvider, 'sumopod');
+  assert.equal(config.sumopod.feeBps, 130); assert.equal(config.sumopod.leewayBps, 5); assert.equal(config.sumopod.timeoutMs, 1);
+  assert.equal(loadConfig({ ...valid, KIPS_SUMOPOD_TIMEOUT_MS: '10000' }).sumopod.timeoutMs, 10000);
+  assert.throws(() => loadConfig({ ...valid, KIPS_PAYMENT_PROVIDER: 'sumopod' }), /KIPS_SUMOPOD_API_KEY/);
+  for (const value of ['-1', '1.234', '101', '999999999999999999999']) assert.throws(() => loadConfig({ ...valid, KIPS_SUMOPOD_FEE_PCT: value }), /KIPS_SUMOPOD_FEE_PCT/);
+  for (const value of ['0', '10001', '-1']) assert.throws(() => loadConfig({ ...valid, KIPS_SUMOPOD_TIMEOUT_MS: value }), /KIPS_SUMOPOD_TIMEOUT_MS/);
+});

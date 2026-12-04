@@ -80,6 +80,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('Invalid KIPS_TOPUP_MIN_IDR, KIPS_TOPUP_MAX_IDR or KIPS_TOPUP_PRESETS');
   }
 
+  const provider = env.KIPS_PAYMENT_PROVIDER ?? (env.KIPS_SUMOPOD_API_KEY ? 'sumopod' : 'manual');
+  if (!['manual', 'sumopod'].includes(provider)) throw new Error('Invalid KIPS_PAYMENT_PROVIDER');
+  if (provider === 'sumopod' && !env.KIPS_SUMOPOD_API_KEY) throw new Error('KIPS_SUMOPOD_API_KEY is required');
+  function basisPoints(name: string, fallback: string): number {
+    const value = env[name] ?? fallback;
+    if (!/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error(`${name} must have at most two decimal places`);
+    const [whole, fraction = ''] = value.split('.');
+    const bps = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+    if (bps > 10000n) throw new Error(`${name} must be at most 100`);
+    return Number(bps);
+  }
+  const sumopod = {
+    baseUrl: env.KIPS_SUMOPOD_BASE_URL || 'https://api-pay-sandbox.sumopod.com',
+    apiKey: env.KIPS_SUMOPOD_API_KEY || '', webhookSecret: env.KIPS_SUMOPOD_WEBHOOK_SECRET || '',
+    feeBps: basisPoints('KIPS_SUMOPOD_FEE_PCT', '1.3'), leewayBps: basisPoints('KIPS_SUMOPOD_LEEWAY_PCT', '0.5'),
+    fixedIdr: integer('KIPS_SUMOPOD_FEE_FIXED_IDR', 0, 0), timeoutMs: integer('KIPS_SUMOPOD_TIMEOUT_MS', 10000, 1, 10000), returnBaseUrl: publicURL,
+  };
   const fallbackQris = env.KIPS_FALLBACK_QRIS?.trim() || undefined;
   return {
     publicURL,
@@ -94,6 +111,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     smtp,
     allowNoEmail,
     fallbackQris,
+    paymentProvider: provider,
+    sumopod,
     ownerPollMs: integer('KIPS_OWNER_POLL_MS', 30000, 1, 86_400_000),
     google: env.GOOGLE_CLIENT_ID ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET! } : undefined,
     telegram,

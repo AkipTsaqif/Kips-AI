@@ -1,3 +1,4 @@
+import { createSumoPodGateway } from './payments/sumopod.js';
 import pg from 'pg';
 import { pathToFileURL } from 'node:url';
 import { createApp } from './app.js';
@@ -50,6 +51,11 @@ function loggerOptions() {
       paths: [
         'req.headers.authorization',
         'req.headers.cookie',
+        'req.headers.x-api-key',
+        'apiKey',
+        'webhookSecret',
+        '*.apiKey',
+        '*.webhookSecret',
         'res.headers["set-cookie"]',
         'res.headers.set-cookie',
         'body',
@@ -151,7 +157,7 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
       alerts: triggers,
       payments: {
         ...config.payments,
-        manualShopeePay: { staticPayload: config.fallbackQris ?? null },
+        ...(config.paymentProvider === 'sumopod' ? { gateway: createSumoPodGateway(config.sumopod) } : { manualShopeePay: { staticPayload: config.fallbackQris ?? null } }),
       },
       limits: config.limits,
       fastify: {

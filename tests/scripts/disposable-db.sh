@@ -14,6 +14,8 @@ case "$suite" in
   portal-flow) testpath=e2e/portal-flow ;;
   merchant-qris) testpath=payments/merchant-qris ;;
   topup-rate) testpath=payments/topup-rate ;;
+  migrate) testpath=server/migrate ;;
+  sumopod) testpath=payments/sumopod ;;
   manual) testpath=payments/manual ;;
   manual-flow) testpath=e2e/manual-payments ;;
   reconciliation) testpath=payments/reconciliation ;;

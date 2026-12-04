@@ -1,3 +1,4 @@
+import { sumopodSurcharge, type SumoPodFees, type SumoPodPayment } from './sumopod.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
@@ -6,6 +7,7 @@ import { TIERS, type Tier } from '../gateway/upstream.js';
 
 export type PaymentGateway = {
   provider: string;
+  fees?: SumoPodFees;
   // Only return authenticated successful confirmations. Never trust customer input.
   verify(request: FastifyRequest): Promise<{ provider: string; orderId: string; amountIdr: string; currency: string } | null>;
   // A future provider integration must supply real payment instructions here.
@@ -51,10 +53,10 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
   const user = (request: FastifyRequest) => options.sessionUser(request);
   const origin = (request: FastifyRequest) => request.headers.origin === options.baseURL;
   const readOrder = `SELECT payment_order.*, EXISTS (SELECT 1 FROM payment_manual_claim c WHERE c.order_id=payment_order.id) AS claimed FROM payment_order`;
-  const present = (row: { id: string; tier: Tier; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null; unique_code_idr?: number | null }) => {
+  const present = (row: { id: string; tier: Tier; provider: string; amount_idr: string; credits: string; status: string; claimed?: boolean; created_at: Date; expires_at: Date; qris_payload: string | null; unique_code_idr?: number | null; base_amount_idr?: string | null; surcharge_idr?: string | null; provider_link_url?: string | null }) => {
     const status = row.status !== 'pending' ? row.status : row.claimed ? 'claimed' : row.expires_at <= now() ? 'expired' : 'pending';
     const uniqueCodeIdr = row.unique_code_idr ?? 0;
-    return { id: row.id, tier: row.tier, reference: orderReference(row.id), amountIdr: Number(row.amount_idr), uniqueCodeIdr, baseAmountIdr: Number(row.amount_idr) - uniqueCodeIdr, credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
+    return { id: row.id, tier: row.tier, reference: orderReference(row.id), amountIdr: Number(row.amount_idr), provider: row.provider, uniqueCodeIdr, baseAmountIdr: row.base_amount_idr == null ? Number(row.amount_idr) - uniqueCodeIdr : Number(row.base_amount_idr), surchargeIdr: Number(row.surcharge_idr ?? 0), paymentUrl: row.provider === 'sumopod' && status === 'pending' ? row.provider_link_url : null, credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
   };
   const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
   app.get('/api/payments/options', async () => {
@@ -64,7 +66,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       const rate = row ? Number(row.idr_per_million_tokens) : defaultTopupRate(options.creditsPerIdr);
       return [tier, rate === null ? null : { idrPerMillionTokens: rate }];
     }));
-    return { presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr, tokensRates, tokensRate: tokensRates.regular };
+    return { provider: gateway?.provider ?? 'manual', feeSettings: gateway?.fees ?? null, presetAmountsIdr: options.presets, minAmountIdr: options.minIdr, maxAmountIdr: options.maxIdr, tokensRates, tokensRate: tokensRates.regular };
   });
   app.post<{ Body: { amountIdr?: unknown; tier?: unknown } }>('/api/payments/quote', async (request, reply) => {
     if (!origin(request)) return reply.code(403).send({ error: 'Invalid origin' });
@@ -80,7 +82,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
     if (credits > MAX_UNITS) return reply.code(400).send({ error: 'Invalid amount' });
     const id = randomUUID(), expires = new Date(now().getTime() + ttl);
     await database.query('INSERT INTO payment_quote (id,user_id,amount_idr,credits,expires_at,topup_rate_version,tier) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, account, amount, credits.toString(), expires, rate?.version ?? null, tier]);
-    return { quoteId: id, amountIdr: amount, credits: formatUnits(credits), expiresAt: expires.toISOString() };
+    return { quoteId: id, amountIdr: amount, surchargeIdr: gateway?.fees ? sumopodSurcharge(amount, gateway.fees) : 0, credits: formatUnits(credits), expiresAt: expires.toISOString() };
   });
   app.post<{ Body: { quoteId?: unknown } }>('/api/payments/orders', async (request, reply) => {
     if (!origin(request)) return reply.code(403).send({ error: 'Invalid origin' });
@@ -104,13 +106,20 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
         catch { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_busy' }); }
         if (!Number.isSafeInteger(uniqueCode) || uniqueCode < 0 || uniqueCode > 999) throw new Error('Invalid unique payment code');
       }
-      const payable = Number(q.amount_idr) + uniqueCode;
+      const surcharge = gateway.fees ? sumopodSurcharge(Number(q.amount_idr), gateway.fees) : 0;
+      const payable = Number(q.amount_idr) + uniqueCode + surcharge;
+      if (!Number.isSafeInteger(payable)) throw new Error('Invalid payable amount');
+      const orderExpires = gateway.provider === 'sumopod' ? new Date(now().getTime() + 3600000) : q.expires_at;
       let payload: string | null;
-      try { payload = await gateway.instructions({ id, amountIdr: payable, expiresAt: q.expires_at.toISOString() }, client); }
+      try { payload = await gateway.instructions({ id, amountIdr: payable, expiresAt: orderExpires.toISOString() }, client); }
       catch { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }
       if (q.expires_at <= now()) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'Quote expired' }); }
       if (typeof payload !== 'string' || !payload.trim()) { await client.query('ROLLBACK'); return reply.code(503).send({ error: 'payments_unavailable' }); }
-      const result = uniqueCode
+      let result;
+      if (gateway.provider === 'sumopod') {
+        const payment = JSON.parse(payload) as SumoPodPayment;
+        result = await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,tier,base_amount_idr,surcharge_idr,provider_payment_id,provider_link_url,provider_fee_idr,provider_net_idr,provider_status) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *", [id, account, gateway.provider, payable, q.credits, q.id, new Date(payment.expiresAt), q.tier, q.amount_idr, surcharge, payment.paymentId, payment.url, payment.fee, payment.netAmount, payment.status]);
+      } else result = uniqueCode
         ? await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload,unique_code_idr,tier) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9,$10) RETURNING *", [id, account, gateway.provider, payable, q.credits, q.id, q.expires_at, payload, uniqueCode, q.tier])
         : await client.query("INSERT INTO payment_order (id,user_id,provider,amount_idr,credits,currency,quote_id,expires_at,qris_payload,tier) VALUES ($1,$2,$3,$4,$5,'IDR',$6,$7,$8,$9) RETURNING *", [id, account, gateway.provider, q.amount_idr, q.credits, q.id, q.expires_at, payload, q.tier]);
       await client.query('COMMIT'); return reply.code(201).send(present(result.rows[0]));
