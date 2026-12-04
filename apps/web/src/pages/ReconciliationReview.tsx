@@ -58,14 +58,14 @@ function ReviewItem({ item, boundary, resolved, onDone }: { item: Reconciliation
 }
 
 function ReviewList({ boundary, state }: { boundary: Boundary; state: 'open' | 'resolved' }) {
-  const { items, nextCursor, loading, error, failedAppend, reload, loadMore, updateItems } = usePaged(boundary, cursor => api.ownerReconciliation(state, cursor), true);
+  const { items, nextCursor, loading, error, failedAppend, reload, loadMore } = usePaged(boundary, cursor => api.ownerReconciliation(state, cursor), true);
   const [notice, setNotice] = useState('');
   return <section className="min-w-0 space-y-4" aria-busy={loading}>
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold">Needs review {state === 'open' && !loading && (!error || failedAppend) && <span className="rounded-md border px-2 py-1 text-sm">{items.length} open</span>}</h2><Button variant="outline" disabled={loading} onClick={() => void reload()}>Refresh</Button></div>
     <ReviewToggle state={state} />
     {notice && <p role="status">{notice}</p>}{loading && <p role="status">Loading review items…</p>}{error && <Notice variant="error">Could not load review items: {error}</Notice>}
     {!loading && !error && items.length === 0 && <p>No {state} review items.</p>}
-    <ul className="space-y-4">{items.map(item => <ReviewItem key={item.id} item={item} boundary={boundary} resolved={state === 'resolved'} onDone={(id, text) => { updateItems(previous => previous.filter(entry => entry.id !== id)); setNotice(text); }} />)}</ul>
+    <ul className="space-y-4">{items.map(item => <ReviewItem key={item.id} item={item} boundary={boundary} resolved={state === 'resolved'} onDone={(_id, text) => { setNotice(text); void reload(); }} />)}</ul>
     {nextCursor && <Button variant="outline" disabled={loading} onClick={() => void loadMore()}>Load more</Button>}
   </section>;
 }
