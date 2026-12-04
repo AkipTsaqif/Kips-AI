@@ -117,3 +117,40 @@ Creation runs within the quote-locking transaction to prevent duplicate links on
   providerNetIdr: number|null, feeShortfall: boolean, paidAt: string|null, createdAt, expiresAt }>,
   nextCursor: string|null }`. `feeShortfall` = providerFeeIdr > surchargeIdr.
   J3 adds `api.ownerProviderOrders(cursor?)` + type to apps/web/src/api.ts.
+
+## Pause status (2026-12-04, end of day, work-laptop)
+
+`development` has J1 (`fe3dbd1`) and the contract additions (`30558b1`). J2 and J3 were built in
+parallel worktrees and are pushed as WIP branches, **not merged**:
+
+| Task | Branch (pushed) | Head | Review state |
+|---|---|---|---|
+| J2 webhook + owner provider-order list + migrations 020/021 | `wip/sumopod-j2-webhook` | `8bc39eb` (11 commits on `30558b1`, incl. `wip:` commits) | Code structure approved by review round 1; round-2 test gaps were added in `8bc39eb` (webhook suite 15 tests / 14 subtests, sumopod 4, payments 25, reconciliation 3, migrate 1 — worker-reported). **Needs a final reviewer pass.** |
+| J3 portal (fee breakdown, https redirect, return polling, continue payment, owner SumoPod table) | `wip/sumopod-j3-portal` | `c206194` (3 commits on `30558b1`) | **Approved** (round 2). Parent verified typecheck, Chromium 105/105, Firefox 15/15. |
+
+### Resume steps
+
+1. `git fetch origin` and check out `development`.
+2. Final reviewer pass on `wip/sumopod-j2-webhook` (diff `30558b1..8bc39eb`; round-1 review findings
+   1–6 must all be covered). Fix if needed.
+3. Land on `development`: squash J2 into one commit
+   (`feat(payments): verify SumoPod webhooks and credit paid orders`), then cherry-pick J3's 3 commits
+   (or squash to one `feat(portal): ...`). J2 must land before or together with J3: J3's owner page
+   calls `GET /api/owner/payments/provider-orders`, which J2 adds.
+4. Run the full Linux/Docker suite on `development` (typecheck, build, all `disposable-db.sh` suites
+   incl. `sumopod`, `sumopod-webhook`, `migrate`, portal Chromium + Firefox, dev smoke, browser
+   pricing, UI review screenshots). Then save the vault changelog entries and write the payment flow
+   note (`kips-ai-payment-flow`).
+5. J4: docs (`docs/payments-sumopod.md`, PRODUCTION-CHECKLIST, `.env.example`) and the opt-in
+   `npm run test:sumopod:sandbox` (reads the sandbox key from env only).
+6. Delete the WIP branches after landing; remove the Pi worktrees under
+   `../worktrees/kips-ai/` only with the owner's OK (four are old P4–P6 checkpoints from 1 Dec).
+
+### Owner to-dos
+
+- Rotate the SumoPod sandbox API key: it was pasted into an agent chat on 2026-12-04.
+- Check the real SumoPod QRIS fee in the dashboard; defaults are 1.3% + 0.5% leeway
+  (`KIPS_SUMOPOD_FEE_PCT`, `KIPS_SUMOPOD_LEEWAY_PCT`).
+- Configure the webhook URL in SumoPod Settings after deploy:
+  `https://<domain>/api/payments/sumopod/webhook`; copy the `whsec_...` signing secret into
+  `KIPS_SUMOPOD_WEBHOOK_SECRET`.
