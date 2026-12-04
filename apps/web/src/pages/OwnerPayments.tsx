@@ -251,14 +251,42 @@ function MerchantQris({ boundary }: { boundary: SessionBoundary }) {
   </Card>;
 }
 
+function ProviderOrders({ boundary }: { boundary: SessionBoundary }) {
+  const { items, nextCursor, loading, error, loadMore } = usePaged(boundary, async cursor => {
+    const page = await api.ownerProviderOrders(cursor);
+    return { items: page.orders, nextCursor: page.nextCursor };
+  }, true);
+  return <section className="space-y-4" aria-busy={loading}>
+    <h2 className="text-xl font-bold">SumoPod payments</h2>
+    {error && <Notice variant="error">{error}</Notice>}
+    <DataTable rows={items} getRowKey={item => item.id} columns={[
+      { key: 'date', header: 'Date', cell: item => formatDate(item.createdAt) },
+      { key: 'reference', header: 'Reference', cell: item => item.reference },
+      { key: 'tier', header: 'Tier', cell: item => tierLabel(item.tier) },
+      { key: 'amount', header: 'Amount', cell: item => formatIdr(item.amountIdr) },
+      { key: 'fee', header: 'Fee charged', cell: item => formatIdr(item.surchargeIdr) },
+      { key: 'realFee', header: 'Real fee', cell: item => item.providerFeeIdr === null ? '—' : formatIdr(item.providerFeeIdr) },
+      { key: 'net', header: 'Net', cell: item => item.providerNetIdr === null ? '—' : formatIdr(item.providerNetIdr) },
+      { key: 'status', header: 'Status', cell: item => <><StatusBadge status={item.status} /> {item.feeShortfall && <span className="rounded-md border border-amber-500 px-2 py-1 text-sm text-amber-700 dark:text-amber-300">Fee shortfall</span>}</> },
+    ]} />
+    {nextCursor && <Button variant="secondary" disabled={loading} onClick={() => void loadMore()}>Load more payments</Button>}
+  </section>;
+}
+
 export function OwnerPayments({session, error, checking, boundary}: VerifiedPortal) {
+  const [provider, setProvider] = useState<string>();
+  const [providerError, setProviderError] = useState('');
+  useEffect(() => {
+    let active = true;
+    void api.options().then(result => { if (active && boundary.isCurrent()) setProvider(result.provider); }, err => { if (active && boundary.isCurrent()) setProviderError(message(err)); });
+    return () => { active = false; };
+  }, [boundary]);
   return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
     <div className="min-w-0 space-y-6">
-      <PageHeader title="Payment approvals" description="Match incoming ShopeePay payments by amount, then add the customer's tokens." />
-      {error && <Notice variant="error">{error}</Notice>}
-      <Orders boundary={boundary} />
-      <PaymentContact boundary={boundary} />
-      <MerchantQris boundary={boundary} />
+      <PageHeader title="Payment approvals" description={provider === 'sumopod' ? 'Review SumoPod payments.' : "Match incoming ShopeePay payments by amount, then add the customer's tokens."} />
+      {(error || providerError) && <Notice variant="error">{error || providerError}</Notice>}
+      {provider === 'sumopod' && <ProviderOrders boundary={boundary} />}
+      {provider === 'manual' && <><Orders boundary={boundary} /><PaymentContact boundary={boundary} /><MerchantQris boundary={boundary} /></>}
     </div>
   </main>;
 }

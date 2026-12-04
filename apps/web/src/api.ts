@@ -54,7 +54,7 @@ export type TopupRate = { tier: Tier; version: string; idrPerMillionTokens: numb
 export type Session = { user: { id: string; email: string }; session?: { expiresAt: string } } | null;
 export type Key = { id: string; created_at: string; revoked_at: string | null };
 export type Call = { tier: Tier; source?: 'api' | 'playground'; requestId: string; createdAt: string; model: string; status: string; inputTokens: number | null; outputTokens: number | null; multiplier: string | null; creditsDeducted: string; ledgerEntryId: string | null };
-export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired';
+export type OrderStatus = 'pending' | 'claimed' | 'paid' | 'expired' | 'failed';
 export type Order = { tier?: Tier; id: string; provider?: string; surchargeIdr?: number; paymentUrl?: string | null; reference?: string; status: OrderStatus; amountIdr: number; uniqueCodeIdr?: number; baseAmountIdr?: number; credits: string; createdAt: string; expiresAt: string; qrisPayload: string | null; manualReview?: boolean };
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 export type PlaygroundReply = { id: string; model: string; choices: { message: { role: 'assistant'; content: string }; finish_reason: string }[]; usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }; kips: { tier: Tier | null; latencyMs: number } };
@@ -98,6 +98,8 @@ export const readinessItems = (payload: ModelReadinessPayload): ModelReadiness[]
   return 'items' in payload ? payload.items : payload.models;
 };
 export type Page<T> = { items: T[]; nextCursor: string | null };
+export type OwnerProviderOrder = { id: string; reference: string; userId: string; tier: Tier; provider: 'sumopod'; status: 'pending' | 'paid' | 'failed' | 'expired'; amountIdr: number; baseAmountIdr: number; surchargeIdr: number; credits: string; providerPaymentId: string; providerStatus: string | null; providerFeeIdr: number | null; providerNetIdr: number | null; feeShortfall: boolean; paidAt: string | null; createdAt: string; expiresAt: string };
+export type OwnerProviderOrders = { orders: OwnerProviderOrder[]; nextCursor: string | null };
 export type OwnerPaymentOrder = { tier?: Tier; orderId: string; reference: string; userId: string; email: string; amountIdr: number; uniqueCodeIdr: number; baseAmountIdr: number; credits: string; createdAt: string; expiresAt: string; claimedAt: string | null; payerReference: string | null; reviewRequired: boolean };
 export type OwnerPaymentOrders = { items: OwnerPaymentOrder[]; nextCursor?: string | null };
 
@@ -186,6 +188,7 @@ export const api = {
   setOwnerPaymentContact: (whatsappNumber: string) => request<{ whatsappNumber: string | null }>('/api/owner/payment-contact', 'POST', { whatsappNumber }),
   orders: (cursor?: string) => request<Page<Order>>(page('/api/payments/orders', cursor)),
   calls: (cursor?: string) => request<Page<Call>>(page('/api/history/calls', cursor)),
+  ownerProviderOrders: (cursor?: string) => request<OwnerProviderOrders>(`/api/owner/payments/provider-orders${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
   ownerPaymentOrders: (cursor?: string) => request<OwnerPaymentOrders>(page('/api/owner/payments/orders', cursor)),
   approveOwnerOrder: (orderId: string, amountIdr: number, transactionRef?: string) => request<{status: string}>(`/api/owner/payments/orders/${encodeURIComponent(orderId)}/approve`, 'POST', transactionRef ? { amountIdr, transactionRef } : { amountIdr }),
 };

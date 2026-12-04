@@ -80,3 +80,12 @@ test('merchant QRIS endpoints use the owner contracts', async () => {
   assert.deepEqual(requests.map(r => [r.url, r.init?.method]), [['/api/owner/merchant-qris', 'GET'], ['/api/owner/merchant-qris', 'POST']]);
   assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { payload: 'static-payload' });
 });
+
+test('owner provider orders use the opaque cursor and return the provider page', async () => {
+  const urls: string[] = [];
+  const response = { orders: [], nextCursor: 'next' };
+  globalThis.fetch = async input => { urls.push(String(input)); return Response.json(response); };
+  assert.deepEqual(await api.ownerProviderOrders(), response);
+  assert.deepEqual(await api.ownerProviderOrders('next/+?'), response);
+  assert.deepEqual(urls, ['/api/owner/payments/provider-orders', '/api/owner/payments/provider-orders?cursor=next%2F%2B%3F']);
+});

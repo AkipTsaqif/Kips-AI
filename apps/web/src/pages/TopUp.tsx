@@ -7,6 +7,7 @@ import type { VerifiedPortal } from '../usePortalSession.js';
 import { Button, Card, CopyButton, Countdown, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge, type DataTableColumn } from '../ui/index.js';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Request failed.';
+function isHttps(value: string | null | undefined) { try { return new URL(value ?? '').protocol === 'https:'; } catch { return false; } }
 type Quote = Awaited<ReturnType<typeof api.quote>>;
 
 /** Pre-filled WhatsApp message so the owner can match the payment by amount and code. */
@@ -28,6 +29,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
   const [contact, setContact] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [claiming, setClaiming] = useState(false);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
   const [now, setNow] = useState(Date.now());
   const mounted = useRef(false);
   const quoteSeq = useRef(0), orderSeq = useRef(0), historySeq = useRef(0), balanceSeq = useRef(0);
@@ -51,12 +53,29 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
   useEffect(() => {
     mounted.current = true;
     void load();
+    const returnId = new URLSearchParams(window.location.search).get('order');
+    if (returnId) void open(returnId);
     return () => { mounted.current = false; quoteSeq.current++; orderSeq.current++; historySeq.current++; balanceSeq.current++; clearTimeout(debounce.current); };
   }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!order || order.provider !== 'sumopod' || order.status !== 'pending') return;
+    let stopped = false;
+    const started = Date.now();
+    setPollTimedOut(false);
+    const timer = setInterval(() => {
+      if (!active()) { clearInterval(timer); return; }
+      if (Date.now() - started >= 120000) { clearInterval(timer); setPollTimedOut(true); return; }
+      void api.order(order.id).then(result => {
+        if (!stopped && active()) setOrder(result);
+      }, err => { if (!stopped && active()) setError(message(err)); });
+    }, 3000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [order?.id, order?.status, order?.provider, boundary]);
 
   async function fetchQuote(value: number, sequence: number, selectedTier: Tier) {
     try {
@@ -97,6 +116,13 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
       if (!active() || sequence !== orderSeq.current) return;
       setQuote(undefined); setConsumed(true); ++quoteSeq.current;
       setOrder(result); setNow(Date.now());
+      if (options.provider === 'sumopod') {
+        let url: URL;
+        try { url = new URL(result.paymentUrl ?? ''); } catch { throw new Error('Invalid payment link.'); }
+        if (url.protocol !== 'https:') throw new Error('Invalid payment link: HTTPS is required.');
+        window.location.assign(url.href);
+        return;
+      }
       await load();
     } catch (err) { if (active() && sequence === orderSeq.current) setError(message(err)); }
     finally { createBusy.current = false; if (active()) setCreating(false); }
@@ -146,7 +172,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
     { key: 'tier', header: 'Tier', cell: item => tierLabel(item.tier ?? 'regular') },
     { key: 'credits', header: 'Tokens', align: 'right', cell: item => formatCredits(item.credits) },
     { key: 'status', header: 'Status', cell: item => <StatusBadge status={item.status} /> },
-    { key: 'action', header: 'Action', cell: item => <Button variant="ghost" className="md:-ml-4" onClick={() => void open(item.id)}>Open payment</Button> },
+    { key: 'action', header: 'Action', cell: item => item.provider === 'sumopod' && item.status === 'pending' && Date.parse(item.expiresAt) > now && isHttps(item.paymentUrl) ? <Button asChild variant="ghost"><a href={item.paymentUrl!}>Continue payment</a></Button> : <Button variant="ghost" className="md:-ml-4" onClick={() => void open(item.id)}>Open payment</Button> },
   ];
   const showQr = order?.status === 'pending' && !!order.qrisPayload && Date.parse(order.expiresAt) > now;
   return <main inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
@@ -161,7 +187,8 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
         <div className="w-full max-w-xs"><Field label="Amount (IDR)" inputMode="numeric" value={amount} onChange={event => changeAmount(event.target.value, false)} hint={`${formatIdr(options.minAmountIdr)} – ${formatIdr(options.maxAmountIdr)}`} error={fieldError} /></div>
         <p className="text-sm text-muted-foreground">{options.tokensRates?.[tier] ? `${formatIdr(options.tokensRates[tier]!.idrPerMillionTokens)} per 1M tokens` : "No rate set for this tier yet"}</p>
         {valid && quote && quote.amountIdr === numeric && <p>You get {formatCredits(quote.credits)} {tierLabel(tier)} tokens</p>}
-        <Button disabled={!options.tokensRates?.[tier] || !valid || (!consumed && (!quote || quote.amountIdr !== numeric)) || creating} onClick={() => void pay()}>{valid ? `Pay ${formatIdr(numeric)}` : 'Choose an amount'}</Button>
+        {options.provider === 'sumopod' && valid && quote && quote.amountIdr === numeric && <div><p>Amount {formatIdr(numeric)}</p><p>Payment fee {formatIdr(quote.surchargeIdr)}</p><p>Total {formatIdr(numeric + quote.surchargeIdr)}</p></div>}
+        <Button disabled={!options.tokensRates?.[tier] || !valid || (!consumed && (!quote || quote.amountIdr !== numeric)) || creating} onClick={() => void pay()}>{valid ? `Pay ${formatIdr(numeric + (options.provider === 'sumopod' ? quote?.surchargeIdr ?? 0 : 0))}` : 'Choose an amount'}</Button>
       </Card>}
       {order && <Card className="space-y-4 p-5" data-order-id={order.id} data-order-status={order.status}>
         <h2 className="text-xl font-bold">Payment</h2><p>{tierLabel(order.tier ?? 'regular')} tokens</p>
@@ -174,6 +201,13 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
         {showQr && <div className="w-fit max-w-full rounded-md bg-white p-2"><QRCodeSVG className="h-auto max-w-full" value={order.qrisPayload!} marginSize={4} size={256} title="Scan to pay with QRIS" /></div>}
         {order.status === 'pending' && <p>Expires in <Countdown until={order.expiresAt} /></p>}
         </div><div className="space-y-4">
+        {order.provider === 'sumopod' && <div role="status" className="space-y-3">
+          {order.status === 'pending' && <p>{pollTimedOut ? 'We are still waiting for SumoPod. This page updates when you come back.' : 'Waiting for payment confirmation…'}</p>}
+          {order.status === 'paid' && <p>Payment received. Your {tierLabel(order.tier ?? 'regular')} tokens are available.</p>}
+          {order.status === 'failed' && <p>Payment failed.</p>}
+          {order.status === 'expired' && <p>Payment link expired.</p>}
+          {(order.status === 'failed' || order.status === 'expired') && <Button onClick={() => setOrder(undefined)}>Retry</Button>}
+        </div>}
         {order.manualReview && <div className="space-y-3"><h3 className="font-bold">Pay with ShopeePay</h3>
           {order.status === 'pending' && Date.parse(order.expiresAt) > now && <><ol className="list-decimal space-y-1 pl-5"><li>Scan the QR with ShopeePay or any QRIS app.</li><li>Pay exactly {formatIdr(order.amountIdr)}. The amount is already filled in.</li><li>Tap <strong>I've paid</strong>{contact ? ' and send us the WhatsApp message' : ''}.</li></ol>
             <Button disabled={claiming} onClick={() => void claim()}>{claiming ? 'Sending…' : "I've paid"}</Button></>}
