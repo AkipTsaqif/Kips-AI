@@ -30,10 +30,12 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
   const [creating, setCreating] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
+  const [returnLookupFailed, setReturnLookupFailed] = useState(false);
+  const returnId = useRef(new URLSearchParams(window.location.search).get('order'));
   const [now, setNow] = useState(Date.now());
   const mounted = useRef(false);
   const quoteSeq = useRef(0), orderSeq = useRef(0), historySeq = useRef(0), balanceSeq = useRef(0);
-  const createBusy = useRef(false), claimBusy = useRef(false), historyBusy = useRef(false);
+  const createBusy = useRef(false), claimBusy = useRef(false), historyBusy = useRef(false), explicitOrders = useRef(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const active = () => mounted.current && boundary.isCurrent();
   const numeric = Number(amount);
@@ -53,8 +55,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
   useEffect(() => {
     mounted.current = true;
     void load();
-    const returnId = new URLSearchParams(window.location.search).get('order');
-    if (returnId) void open(returnId);
+    if (returnId.current) void open(returnId.current, true);
     return () => { mounted.current = false; quoteSeq.current++; orderSeq.current++; historySeq.current++; balanceSeq.current++; clearTimeout(debounce.current); };
   }, []);
   useEffect(() => {
@@ -64,15 +65,21 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
 
   useEffect(() => {
     if (!order || order.provider !== 'sumopod' || order.status !== 'pending') return;
-    let stopped = false;
+    let stopped = false, polling = false;
     const started = Date.now();
     setPollTimedOut(false);
     const timer = setInterval(() => {
       if (!active()) { clearInterval(timer); return; }
       if (Date.now() - started >= 120000) { stopped = true; clearInterval(timer); setPollTimedOut(true); return; }
+      if (polling || explicitOrders.current) return;
+      polling = true;
+      const sequence = ++orderSeq.current;
       void api.order(order.id).then(result => {
-        if (!stopped && active()) setOrder(current => current?.id === order.id ? result : current);
-      }, err => { if (!stopped && active()) setError(message(err)); });
+        if (!stopped && active() && sequence === orderSeq.current) {
+          setOrder(result);
+          if (result.status !== 'pending') void load();
+        }
+      }, err => { if (!stopped && active() && sequence === orderSeq.current) setError(message(err)); }).finally(() => { polling = false; });
     }, 3000);
     return () => { stopped = true; clearInterval(timer); };
   }, [order?.id, order?.status, order?.provider, boundary]);
@@ -101,8 +108,8 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
     if (valid && options?.tokensRates?.[next]) void fetchQuote(numeric, sequence, next);
   }
   async function pay() {
-    if (createBusy.current || !active() || !options?.tokensRates?.[tier] || !valid || (!consumed && (!quote || quote.amountIdr !== numeric))) return;
-    createBusy.current = true; setCreating(true); setError('');
+    if (createBusy.current || !active() || !options?.tokensRates?.[tier] || !valid || ((options.provider === 'sumopod' || !consumed) && (!quote || quote.amountIdr !== numeric || (options.provider === 'sumopod' && Date.parse(quote.expiresAt) <= Date.now())))) return;
+    createBusy.current = true; explicitOrders.current++; setCreating(true); setError('');
     const sequence = ++orderSeq.current, qSequence = quoteSeq.current;
     try {
       let current = quote;
@@ -114,8 +121,9 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
       }
       const result = await api.createOrder(current.quoteId);
       if (!active() || sequence !== orderSeq.current) return;
-      setQuote(undefined); setConsumed(true); ++quoteSeq.current;
+      setQuote(undefined); setConsumed(true); const nextQuoteSequence = ++quoteSeq.current;
       setOrder(result); setNow(Date.now());
+      if (options.provider === 'sumopod') void fetchQuote(numeric, nextQuoteSequence, tier);
       if (options.provider === 'sumopod') {
         let url: URL;
         try { url = new URL(result.paymentUrl ?? ''); } catch { throw new Error('Invalid payment link.'); }
@@ -125,27 +133,31 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
       }
       await load();
     } catch (err) { if (active() && sequence === orderSeq.current) setError(message(err)); }
-    finally { createBusy.current = false; if (active()) setCreating(false); }
+    finally { createBusy.current = false; explicitOrders.current--; if (active()) setCreating(false); }
   }
-  async function open(id: string) {
+  async function open(id: string, isReturn = false) {
     if (!active()) return;
     const sequence = ++orderSeq.current;
-    setError('');
+    explicitOrders.current++;
+    setError(''); setReturnLookupFailed(false);
     try { const result = await api.order(id); if (active() && sequence === orderSeq.current) { setOrder(result); setNow(Date.now()); } }
-    catch (err) { if (active() && sequence === orderSeq.current) setError(message(err)); }
+    catch (err) { if (active() && sequence === orderSeq.current) { setError(message(err)); if (isReturn) setReturnLookupFailed(true); } }
+    finally { explicitOrders.current--; }
   }
   async function refresh() {
     if (!order || !active()) return;
     const sequence = ++orderSeq.current;
+    explicitOrders.current++;
     setError('');
     try {
       const result = await api.order(order.id);
       if (active() && sequence === orderSeq.current) { setOrder(result); setNow(Date.now()); await load(); }
     } catch (err) { if (active() && sequence === orderSeq.current) setError(message(err)); }
+    finally { explicitOrders.current--; }
   }
   async function claim() {
     if (!order || order.status !== 'pending' || claimBusy.current || !active()) return;
-    claimBusy.current = true; setClaiming(true); setError('');
+    claimBusy.current = true; explicitOrders.current++; setClaiming(true); setError('');
     const sequence = ++orderSeq.current;
     try {
       await api.claimOrder(order.id);
@@ -153,7 +165,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
       const result = await api.order(order.id);
       if (active() && sequence === orderSeq.current) { setOrder(result); await load(); }
     } catch (err) { if (active() && sequence === orderSeq.current) setError(message(err)); }
-    finally { claimBusy.current = false; if (active()) setClaiming(false); }
+    finally { claimBusy.current = false; explicitOrders.current--; if (active()) setClaiming(false); }
   }
   async function more() {
     if (!orders?.nextCursor || historyBusy.current || !active()) return;
@@ -180,6 +192,7 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
       <PageHeader title="Top up" description="Buy tokens for API calls." />
       <BalanceStat balance={balance} /><p className="text-sm text-muted-foreground">Standard models use 1 token per token processed. Some models cost more.</p>
       {(sessionError || error) && <Notice variant="error">{sessionError || error}</Notice>}
+      {returnLookupFailed && returnId.current && <Button variant="secondary" onClick={() => void open(returnId.current!, true)}>Retry payment lookup</Button>}
       {options && <Card className="space-y-4 p-5">
         <p id="token-tier-label">Token tier</p>
         <div role="group" aria-labelledby="token-tier-label" className="flex flex-wrap gap-2">{tiers.map(item => <Button key={item} variant={tier === item ? "primary" : "outline"} aria-pressed={tier === item} onClick={() => changeTier(item)}>{tierLabel(item)}</Button>)}</div>
@@ -187,8 +200,8 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
         <div className="w-full max-w-xs"><Field label="Amount (IDR)" inputMode="numeric" value={amount} onChange={event => changeAmount(event.target.value, false)} hint={`${formatIdr(options.minAmountIdr)} – ${formatIdr(options.maxAmountIdr)}`} error={fieldError} /></div>
         <p className="text-sm text-muted-foreground">{options.tokensRates?.[tier] ? `${formatIdr(options.tokensRates[tier]!.idrPerMillionTokens)} per 1M tokens` : "No rate set for this tier yet"}</p>
         {valid && quote && quote.amountIdr === numeric && <p>You get {formatCredits(quote.credits)} {tierLabel(tier)} tokens</p>}
-        {options.provider === 'sumopod' && valid && quote && quote.amountIdr === numeric && <div><p>Amount {formatIdr(numeric)}</p><p>Payment fee {formatIdr(quote.surchargeIdr)}</p><p>Total {formatIdr(numeric + quote.surchargeIdr)}</p></div>}
-        <Button disabled={!options.tokensRates?.[tier] || !valid || (!consumed && (!quote || quote.amountIdr !== numeric)) || creating} onClick={() => void pay()}>{valid ? `Pay ${formatIdr(numeric + (options.provider === 'sumopod' ? quote?.surchargeIdr ?? 0 : 0))}` : 'Choose an amount'}</Button>
+        {options.provider === 'sumopod' && valid && quote && quote.amountIdr === numeric && Date.parse(quote.expiresAt) > now && <dl><div><dt className="inline">Amount </dt><dd className="inline">{formatIdr(numeric)}</dd></div><div><dt className="inline">Payment fee </dt><dd className="inline">{formatIdr(quote.surchargeIdr)}</dd></div><div className="font-bold"><dt className="inline">Total </dt><dd className="inline">{formatIdr(numeric + quote.surchargeIdr)}</dd></div></dl>}
+        <Button disabled={!options.tokensRates?.[tier] || !valid || ((options.provider === 'sumopod' || !consumed) && (!quote || quote.amountIdr !== numeric || (options.provider === 'sumopod' && Date.parse(quote.expiresAt) <= now))) || creating} onClick={() => void pay()}>{valid ? `Pay ${formatIdr(numeric + (options.provider === 'sumopod' ? quote?.surchargeIdr ?? 0 : 0))}` : 'Choose an amount'}</Button>
       </Card>}
       {order && <Card className="space-y-4 p-5" data-order-id={order.id} data-order-status={order.status}>
         <h2 className="text-xl font-bold">Payment</h2><p>{tierLabel(order.tier ?? 'regular')} tokens</p>
