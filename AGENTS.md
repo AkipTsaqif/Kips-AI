@@ -8,6 +8,7 @@ These rules apply to every agent, subagent and test helper working in this repos
 - Prefer loopback listeners bound to port `0`. Where a fixed port is required, fail if it is occupied; do not reuse or stop the existing service.
 - Close only a server, browser, or child process the current task started, using its retained handle. For PID-based cleanup, verify the PID and start time against the child recorded at launch. If ownership is uncertain after an interruption, leave the process alone and report it.
 - Use fresh disposable databases. Stop a test database only via its own newly created cluster directory or verified run-owned container ID. Never clean up other worktrees or existing databases.
+- The global read-only database rule (SELECT only, no DDL or migrations) does not apply to the disposable databases created by `tests/scripts/native-db.sh` or `tests/scripts/disposable-db.sh`. Tests may write to them, apply migrations to them, and drop schemas in them. Writing migration files in `db/migrations/` is source-code work and is allowed. Never connect to any other database: not the owner's installed PostgreSQL service, not production, not a shared database.
 
 # Bounded runs (no silent hangs)
 
