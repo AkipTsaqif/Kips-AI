@@ -9,7 +9,7 @@ import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
 // upstreamSecret encrypts owner-entered OmniRoute keys (Owner models page).
 type LocalOptions = { databaseURL: string; origin: string; host: string; port: number; password: string; authSecret: string; upstreamSecret?: string };
 const root = new URL('../../', import.meta.url);
-const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances', '012_playground', '013_production_gateway', '014_model_test_kind', '015_key_usage_index', '016_responses_routing', '017_alert_settings', '018_model_overhead', '019_sumopod', '020_sumopod_transitions', '021_payment_fee_shortfall'];
+const migrations = ['001_identity', '002_billing', '003_gateway', '004_payments', '005_payment_reconciliation_identity', '006_manual_shopeepay', '007_topup_rate', '008_merchant_qris', '009_manual_unique_amount', '010_upstream_tiers', '011_tier_balances', '012_playground', '013_production_gateway', '014_model_test_kind', '015_key_usage_index', '016_responses_routing', '017_alert_settings', '018_model_overhead', '019_sumopod', '020_sumopod_transitions', '021_payment_fee_shortfall', '022_reconciliation_review'];
 
 export async function prepare(db: pg.Pool) {
   const client = await db.connect();
@@ -21,7 +21,7 @@ export async function prepare(db: pg.Pool) {
       const objects = await client.query("SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace LIMIT 1");
       if (objects.rowCount) throw new Error('Refusing a nonempty database without the local rehearsal marker');
       for (const name of migrations) await client.query(await readFile(new URL(`db/migrations/${name}.sql`, root), 'utf8'));
-      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (21)");
+      await client.query("CREATE TABLE kips_local_rehearsal(version integer PRIMARY KEY); INSERT INTO kips_local_rehearsal VALUES (22)");
     } else if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=6')).rowCount) {
       const rate = await client.query("SELECT to_regclass('public.payment_topup_rate') AS rate");
       if (!rate.rows[0].rate) await client.query(await readFile(new URL('db/migrations/007_topup_rate.sql', root), 'utf8'));
@@ -97,7 +97,12 @@ export async function prepare(db: pg.Pool) {
       const alertKind = await client.query("SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='owner_alert'::regclass AND conname='owner_alert_kind_check'");
       if (!alertKind.rows[0].definition.includes('payment_fee_shortfall')) await client.query(await readFile(new URL('db/migrations/021_payment_fee_shortfall.sql', root), 'utf8'));
       await client.query('UPDATE kips_local_rehearsal SET version=21 WHERE version=20');
-    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=21')).rowCount) throw new Error('Unsupported rehearsal database version');
+    }
+    if ((await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=21')).rowCount) {
+      const resolution = await client.query("SELECT to_regclass('public.payment_reconciliation_resolution') AS resolution");
+      if (!resolution.rows[0].resolution) await client.query(await readFile(new URL('db/migrations/022_reconciliation_review.sql', root), 'utf8'));
+      await client.query('UPDATE kips_local_rehearsal SET version=22 WHERE version=21');
+    } else if (!(await client.query('SELECT 1 FROM kips_local_rehearsal WHERE version=22')).rowCount) throw new Error('Unsupported rehearsal database version');
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }

@@ -33,6 +33,7 @@ export async function setup(options: { omitTopupRate?: boolean; omitMerchantQris
       await database.query(await readFile('db/migrations/019_sumopod.sql', 'utf8'));
       await database.query(await readFile('db/migrations/020_sumopod_transitions.sql', 'utf8'));
       await database.query(await readFile('db/migrations/021_payment_fee_shortfall.sql', 'utf8'));
+  await database.query(await readFile('db/migrations/022_reconciliation_review.sql', 'utf8'));
     }
   }
   const messages: { to: string; subject: string; url: string }[] = [];

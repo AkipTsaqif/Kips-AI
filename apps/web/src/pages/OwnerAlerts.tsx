@@ -16,6 +16,7 @@ const ALERT_FIELDS: Record<AlertKind, string[]> = {
   overage_spike: ['tier', 'overageTokens'],
   test_failed: ['model', 'tier', 'error'],
   payment_fee_shortfall: ['orderReference', 'feeIdr', 'surchargeIdr'],
+  payment_needs_review: ['orderReference', 'amountIdr', 'reason'],
 };
 
 const clean = (value: unknown) => String(value).replace(/(sk-|kips_|Bearer\s)[^\s]+/gi, '[redacted]').slice(0, 200);
@@ -27,7 +28,7 @@ export function formatAlert(kind: AlertKind, payload: AlertPayload): string {
 
 const kindLabel = (kind: AlertKind) => kind.replace(/_/g, ' ');
 const kindVariant = (kind: AlertKind) => {
-  if (kind === 'payment_waiting' || kind === 'payment_fee_shortfall') return 'amber' as const;
+  if (kind === 'payment_waiting' || kind === 'payment_fee_shortfall' || kind === 'payment_needs_review') return 'amber' as const;
   if (kind === 'negative_balance' || kind === 'model_degraded' || kind === 'upstream_unreachable' || kind === 'test_failed') return 'red' as const;
   return 'blue' as const;
 };

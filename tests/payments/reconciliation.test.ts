@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import Fastify from 'fastify';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
-import { paymentRoutes, type PaymentGateway } from '../../apps/api/src/payments/routes.js';
+import { paymentRoutes, orderReference, type PaymentGateway, type PaymentOptions } from '../../apps/api/src/payments/routes.js';
 
 let db: pg.Pool;
 
@@ -32,12 +32,13 @@ before(async () => {
     await db.query(await readFile('db/migrations/019_sumopod.sql', 'utf8'));
     await db.query(await readFile('db/migrations/020_sumopod_transitions.sql', 'utf8'));
       await db.query(await readFile('db/migrations/021_payment_fee_shortfall.sql', 'utf8'));
+  await db.query(await readFile('db/migrations/022_reconciliation_review.sql', 'utf8'));
   await db.query(`INSERT INTO "user" (id,name,email,"emailVerified") VALUES ('a','A','a@test.invalid',true)`);
 });
 
 after(async () => { await db?.end(); });
 
-function makeApp(now = () => new Date()) {
+function makeApp(now = () => new Date(), alerts?: PaymentOptions['alerts']) {
   const app = Fastify();
   const gateway: PaymentGateway = {
     provider: 'fixture',
@@ -52,7 +53,7 @@ function makeApp(now = () => new Date()) {
     creditsPerIdr: 1_000_000n,
     minIdr: 1,
     maxIdr: 10,
-    presets: [1], now,
+    presets: [1], now, alerts,
   }).then(() => app);
 }
 
@@ -76,6 +77,54 @@ test('concurrent repeats keep one manual-review row per identity and preserve di
     assert.equal((await db.query('SELECT credits FROM customer_balance WHERE user_id=$1', ['a'])).rows[0].credits, '0');
     assert.equal((await db.query("SELECT count(*) FROM billing_ledger WHERE kind='funding'")).rows[0].count, '0');
   } finally { await app.close(); }
+});
+
+test('generic confirmation alerts see committed rows and isolate sink failures', async () => {
+  let time = Date.now();
+  const calls: unknown[][] = []; const checks: Promise<void>[] = [];
+  let failure: 'sync' | 'async' | null = null;
+  // A dedicated reader on its own client (not from the route's pool). READ COMMITTED
+  // means it sees the row only if the route's transaction has committed. The read runs
+  // synchronously inside the sink, i.e. at the moment the alert is raised, so a sink
+  // called before COMMIT would see no row.
+  const reader = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+  await reader.connect();
+  const alerts: NonNullable<PaymentOptions['alerts']> = {
+    onNegativeBalance: async () => ({ created: false }), onOverageSpike: async () => ({ created: false }),
+    onPaymentWaiting: async () => ({ created: false }), onPaymentFeeShortfall: async () => ({ created: false }),
+    onPaymentNeedsReview: (...args) => {
+      calls.push(args);
+      checks.push(reader.query('SELECT id FROM payment_reconciliation WHERE id=$1', [args[0]]).then(r => { assert.equal(r.rowCount, 1, `reconciliation ${String(args[0])} must be committed when the alert is raised`); }));
+      if (failure === 'sync') throw new Error('sync');
+      if (failure === 'async') return Promise.reject(new Error('async'));
+      return Promise.resolve({ created: false });
+    },
+  };
+  const app = await makeApp(() => new Date(time), alerts);
+  try {
+    const post = (path: string, payload: object) => app.inject({ method: 'POST', url: '/api/payments/' + path, headers: { origin: 'http://local' }, payload });
+    const create = async () => { const q = (await post('quote', { amountIdr: 1 })).json(); return (await post('orders', { quoteId: q.quoteId })).json(); };
+    const order = await create(); const event = { provider: 'fixture', orderId: order.id, amountIdr: '2', currency: 'IDR' };
+    const mismatch = await post('confirmations', event); assert.equal(mismatch.statusCode, 409); assert.equal(mismatch.json().error, 'reconciliation_required');
+    const row = (await db.query('SELECT id FROM payment_reconciliation WHERE order_id=$1', [order.id])).rows[0];
+    assert.deepEqual(calls, [[row.id, orderReference(order.id), 2, 'mismatch']]);
+    assert.equal((await post('confirmations', event)).statusCode, 409); assert.equal(calls.length, 1);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM payment_reconciliation WHERE order_id=$1', [order.id])).rows[0].n, 1);
+    const late = await create(); time = Date.parse(late.expiresAt) + 1;
+    assert.equal((await post('confirmations', { ...event, orderId: late.id, amountIdr: '1' })).statusCode, 409);
+    assert.equal(calls.at(-1)![3], 'late');
+    time = Date.now(); const overflow = await create();
+    await db.query("UPDATE customer_balance SET credits=9223372036854775807 WHERE user_id='a'; UPDATE customer_tier_balance SET credits=9223372036854775807 WHERE user_id='a' AND tier='regular'");
+    assert.equal((await post('confirmations', { ...event, orderId: overflow.id, amountIdr: '1' })).statusCode, 409);
+    assert.equal(calls.at(-1)![3], 'balance_overflow'); assert.equal(calls.length, 3);
+    for (const mode of ['sync', 'async'] as const) {
+      failure = mode; const current = await create();
+      const response = await post('confirmations', { ...event, orderId: current.id });
+      assert.equal(response.statusCode, 409); assert.equal(response.json().error, 'reconciliation_required');
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM payment_reconciliation WHERE order_id=$1', [current.id])).rows[0].n, 1);
+    }
+    await Promise.all(checks); assert.equal(checks.length, 5); assert.equal(calls.length, 5);
+  } finally { await app.close(); await reader.end(); }
 });
 
 test('historical duplicate reconciliation rows remain while new identity is unique', async () => {

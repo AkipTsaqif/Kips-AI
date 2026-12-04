@@ -27,6 +27,7 @@ export type PaymentOptions = {
   maxIdr: number;
   presets: number[];
   gateway?: PaymentGateway;
+  alerts?: import('../context.js').CreateAppOptions['alerts'];
   quoteTtlMs?: number;
   now?: () => Date;
 };
@@ -77,7 +78,10 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
     const uniqueCodeIdr = row.unique_code_idr ?? 0;
     return { id: row.id, tier: row.tier, reference: orderReference(row.id), amountIdr: Number(row.amount_idr), provider: row.provider, uniqueCodeIdr, baseAmountIdr: row.base_amount_idr == null ? Number(row.amount_idr) - uniqueCodeIdr : Number(row.base_amount_idr), surchargeIdr: Number(row.surcharge_idr ?? 0), paymentUrl: row.provider === 'sumopod' && status === 'pending' ? row.provider_link_url : null, credits: formatUnits(BigInt(row.credits)), status, manualReview: row.provider === 'shopeepay-manual', createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), qrisPayload: status === 'pending' ? row.qris_payload : null };
   };
-  const recordReconciliation = (client: { query: (text: string, values?: unknown[]) => Promise<unknown> }, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
+  const recordReconciliation = async (client: PoolClient, confirmation: { provider: string; orderId: string; amountIdr: string; currency: string }, reason: string) => {
+    const result = await client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING RETURNING id', [randomUUID(), confirmation.provider, confirmation.orderId, confirmation.amountIdr, confirmation.currency, reason]);
+    return result.rows[0]?.id as string | undefined;
+  };
   app.get('/api/payments/options', async () => {
     const result = await database.query('SELECT DISTINCT ON (tier) tier, idr_per_million_tokens FROM payment_topup_rate ORDER BY tier, version DESC');
     const tokensRates = Object.fromEntries(TIERS.map(tier => {
@@ -178,13 +182,18 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, opt
       const mismatch = !row || confirmation.provider !== gateway.provider || row.provider !== confirmation.provider || row.amount_idr !== confirmation.amountIdr || row.currency !== confirmation.currency;
       const late = row && row.status === 'pending' && row.expires_at <= now();
       if (mismatch || late) {
-        await recordReconciliation(client, confirmation, mismatch ? 'mismatch' : 'late');
-        await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
+        const reason = mismatch ? 'mismatch' : 'late';
+        const id = await recordReconciliation(client, confirmation, reason);
+        await client.query('COMMIT');
+        if (id && options.alerts) void Promise.resolve().then(() => options.alerts!.onPaymentNeedsReview(id, orderReference(confirmation.orderId), Number(confirmation.amountIdr), reason)).catch(() => {});
+        return reply.code(409).send({ error: 'reconciliation_required' });
       }
       if (row.status === 'pending') {
         if (!await creditPaymentOrder(client, row)) {
-          await recordReconciliation(client, confirmation, 'balance_overflow');
-          await client.query('COMMIT'); return reply.code(409).send({ error: 'reconciliation_required' });
+          const id = await recordReconciliation(client, confirmation, 'balance_overflow');
+          await client.query('COMMIT');
+          if (id && options.alerts) void Promise.resolve().then(() => options.alerts!.onPaymentNeedsReview(id, orderReference(confirmation.orderId), Number(confirmation.amountIdr), 'balance_overflow')).catch(() => {});
+          return reply.code(409).send({ error: 'reconciliation_required' });
         }
       }
       await client.query('COMMIT'); return { status: 'paid' };

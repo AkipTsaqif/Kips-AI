@@ -1,6 +1,6 @@
 import { request } from './api.js';
 
-export type AlertKind = 'model_degraded' | 'upstream_unreachable' | 'payment_waiting' | 'negative_balance' | 'overage_spike' | 'test_failed' | 'payment_fee_shortfall';
+export type AlertKind = 'model_degraded' | 'upstream_unreachable' | 'payment_waiting' | 'negative_balance' | 'overage_spike' | 'test_failed' | 'payment_fee_shortfall' | 'payment_needs_review';
 export type AlertPayload = Record<string, unknown>;
 export type OwnerAlert = {
   id: string;

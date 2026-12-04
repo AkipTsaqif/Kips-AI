@@ -40,6 +40,7 @@ export const sumopodWebhookRoutes: FastifyPluginAsync<Options> = async (app, opt
       if (event.event_type === 'payment.completed' && (!Number.isSafeInteger(d.fee) || (d.fee as number) < 0 || !Number.isSafeInteger(d.net_amount) || (d.net_amount as number) < 0 || typeof d.status !== 'string' || typeof d.paid_at !== 'string' || !Number.isFinite(Date.parse(d.paid_at)))) return reply.code(400).send({ error: 'Malformed webhook' });
       const client = await options.database.connect();
       let shortfall: { reference: string; fee: number; surcharge: number } | undefined;
+      let review: { id: string; reason: string } | undefined;
       try {
         await client.query('BEGIN');
         const inserted = await client.query('INSERT INTO payment_webhook_event (svix_id,provider,event_type,order_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING svix_id', [request.headers['svix-id'], 'sumopod', event.event_type, typeof d.order_id === 'string' ? d.order_id : '']);
@@ -48,7 +49,10 @@ export const sumopodWebhookRoutes: FastifyPluginAsync<Options> = async (app, opt
         const result = await client.query("SELECT * FROM payment_order WHERE id=$1 AND provider='sumopod' FOR UPDATE", [d.order_id]);
         const row = result.rows[0];
         const mismatch = !row || row.provider_payment_id !== d.payment_id || Number(row.amount_idr) !== d.amount || (d.currency !== undefined && d.currency !== 'IDR');
-        const reconcile = async (reason: string) => client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING', [randomUUID(), 'sumopod', d.order_id, String(d.amount), typeof d.currency === 'string' ? d.currency : 'IDR', reason]);
+        const reconcile = async (reason: string) => {
+          const inserted = await client.query('INSERT INTO payment_reconciliation (id,provider,order_id,amount_idr,currency,reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider,order_id,amount_idr,currency,reason) WHERE repeat_identity_active DO NOTHING RETURNING id', [randomUUID(), 'sumopod', d.order_id, String(d.amount), typeof d.currency === 'string' ? d.currency : 'IDR', reason]);
+          if (inserted.rowCount) review = { id: inserted.rows[0].id, reason };
+        };
         if (mismatch) await reconcile('mismatch');
         else if (event.event_type === 'payment.completed' && row.status !== 'paid') {
           // Lateness uses SumoPod's signed paid_at, not delivery time: SumoPod retries
@@ -63,6 +67,7 @@ export const sumopodWebhookRoutes: FastifyPluginAsync<Options> = async (app, opt
         }
         await client.query('COMMIT');
       } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+      if (review && options.alerts) void Promise.resolve().then(() => options.alerts!.onPaymentNeedsReview(review!.id, orderReference(d.order_id as string), d.amount as number, review!.reason)).catch(() => {});
       if (shortfall && options.alerts) void options.alerts.onPaymentFeeShortfall(shortfall.reference, shortfall.fee, shortfall.surcharge).catch(() => {});
       return { ok: true };
     });

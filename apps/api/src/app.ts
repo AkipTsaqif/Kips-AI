@@ -2,6 +2,7 @@ import { createShopeePayManualGateway } from './payments/shopeepay.js';
 import { MANUAL_MATCH_WINDOW, manualShopeePayRoutes } from './payments/manual.js';
 import { sumopodWebhookRoutes } from './payments/sumopod-webhook.js';
 import { paymentRoutes } from './payments/routes.js';
+import { reconciliationRoutes } from './payments/reconciliation.js';
 import Fastify, { type FastifyHttpOptions } from 'fastify';
 import type { Server } from 'node:http';
 import { createAppContext, type CreateAppOptions } from './context.js';
@@ -77,8 +78,9 @@ export function createApp(options: CreateAppOptions) {
     };
     if (manualShopeePay && (gateway || !options.ownerAccountId)) throw new Error('Manual ShopeePay needs an owner and cannot use an automated gateway');
     if (gateway?.provider === 'shopeepay-manual') throw new Error('Use manualShopeePay configuration');
-    app.register(paymentRoutes, { ...terms, database: ctx.database, baseURL: ctx.baseURL, sessionUser,
+    app.register(paymentRoutes, { ...terms, database: ctx.database, baseURL: ctx.baseURL, sessionUser, alerts: ctx.alerts,
       gateway: manualShopeePay ? createShopeePayManualGateway(manualShopeePay.staticPayload ?? null, async client => (await client.query('SELECT payload FROM payment_merchant_qris ORDER BY version DESC LIMIT 1')).rows[0]?.payload ?? null, MANUAL_MATCH_WINDOW) : gateway });
+    app.register(reconciliationRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId(), alerts: ctx.alerts });
     if (gateway?.provider === 'sumopod') app.register(sumopodWebhookRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId(), alerts: ctx.alerts, secret: gateway.webhookSecret ?? '' });
     if (manualShopeePay) app.register(manualShopeePayRoutes, { database: ctx.database, baseURL: ctx.baseURL, sessionUser, ownerAccountId: () => ctx.ownerId(), alerts: ctx.alerts });
   }
