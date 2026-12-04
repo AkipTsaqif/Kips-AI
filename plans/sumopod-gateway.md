@@ -99,3 +99,21 @@ J2 and J3 run in parallel in separate git worktrees after J1 is committed.
 `instructions()` returns a JSON string containing `{kind, url, paymentId, expiresAt, fee, netAmount, status}`. The quote has `surchargeIdr`; options expose `provider` and `feeSettings` (basis points and fixed IDR). Orders expose `provider`, `baseAmountIdr`, `surchargeIdr`, and `paymentUrl`; `amountIdr` is payable. Credits remain based on the quote base. SumoPod orders persist the validated provider expiry; manual orders retain their existing expiry.
 
 Creation runs within the quote-locking transaction to prevent duplicate links on concurrent retries; the configured timeout (at most 10 seconds) bounds the provider wait, not unrelated database waits. Provider failures roll back the order. The current order transition only permits pending-to-paid; J2 must extend it for failed/expired webhook state changes.
+
+## Contract additions (2026-12-04, before J2/J3)
+
+- **Currency:** SumoPod webhook payloads carry no `currency`. Kips creates only IDR SumoPod orders,
+  so the webhook does not require a currency field. A completed event is accepted only when
+  `data.payment_id` AND `data.order_id` match the same `payment_order` row with provider `sumopod`,
+  and `data.amount` equals that row's payable `amount_idr`. If SumoPod ever sends `currency`, it
+  must be `IDR`, otherwise reconciliation.
+- **Owner list for SumoPod orders** (manual owner routes are not registered when provider is
+  sumopod). J2 implements, J3 consumes:
+  `GET /api/owner/payments/provider-orders?cursor=<opaque>` — owner only, same origin rules as the
+  manual owner list (`readOrigin`), newest first, page size 50. Response:
+  `{ orders: Array<{ id, reference, userId, tier, provider: 'sumopod', status:
+  'pending'|'paid'|'failed'|'expired', amountIdr, baseAmountIdr, surchargeIdr, credits,
+  providerPaymentId, providerStatus: string|null, providerFeeIdr: number|null,
+  providerNetIdr: number|null, feeShortfall: boolean, paidAt: string|null, createdAt, expiresAt }>,
+  nextCursor: string|null }`. `feeShortfall` = providerFeeIdr > surchargeIdr.
+  J3 adds `api.ownerProviderOrders(cursor?)` + type to apps/web/src/api.ts.
