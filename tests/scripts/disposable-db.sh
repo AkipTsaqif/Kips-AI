@@ -21,7 +21,7 @@ case "$suite" in
 esac
 name="kips-test-$(node -e 'console.log(require("crypto").randomBytes(8).toString("hex"))')"
 id=''
-cleanup() { if [ -n "$id" ]; then docker rm -f "$id" >/dev/null; fi; }
+cleanup() { if [ -n "$id" ]; then docker rm -fv "$id" >/dev/null; fi; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 id=$(docker run -d --name "$name" -e POSTGRES_PASSWORD=local-test -e POSTGRES_DB=kips_test -p 127.0.0.1::5432 postgres:16-alpine)

@@ -27,7 +27,7 @@ cleanup() {
   wait "$pid" 2>/dev/null || :
   owner=$(timeout -k 2s 5s docker inspect --format '{{index .Config.Labels "kips.pricing.run"}}' "$name" 2>/dev/null) || owner=''
   if [ "$owner" = "$LOCAL_PRICING_RUN_ID" ]; then
-    timeout -k 2s 10s docker rm -f "$name" >/dev/null 2>&1 || echo 'Disposable container fallback cleanup failed' >&2
+    timeout -k 2s 10s docker rm -fv "$name" >/dev/null 2>&1 || echo 'Disposable container fallback cleanup failed' >&2
   fi
   rm -f "$log"
 }

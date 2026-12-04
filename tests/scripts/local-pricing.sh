@@ -28,7 +28,7 @@ cleanup() {
   fi
   owner=$(timeout -k 2s 5s docker inspect --format '{{index .Config.Labels "kips.pricing.run"}}' "$name" 2>/dev/null) || owner=''
   if [ "$owner" = "$token" ]; then
-    timeout -k 2s 10s docker rm -f "$name" >/dev/null 2>&1 || echo 'Disposable container cleanup failed' >&2
+    timeout -k 2s 10s docker rm -fv "$name" >/dev/null 2>&1 || echo 'Disposable container cleanup failed' >&2
   fi
 }
 trap cleanup EXIT

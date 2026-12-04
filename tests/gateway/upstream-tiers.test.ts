@@ -91,7 +91,7 @@ test('owner connects the regular tier; customers get its models and calls use th
   root = await app.listen({ host: '127.0.0.1', port: 0 });
 
   // Before setup: fixture models, empty tier list.
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'fixture-enabled', tier: 'regular' }]);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'fixture-enabled', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
   const empty = await (await get('/api/owner/upstreams', owner)).json() as { available: boolean; tiers: { tier: string; connection: unknown }[] };
   assert.equal(empty.available, true);
   assert.deepEqual(empty.tiers.map(t => [t.tier, t.connection]), [['regular', null], ['premium', null], ['unrestricted', null]]);
@@ -124,7 +124,7 @@ test('owner connects the regular tier; customers get its models and calls use th
   assert.ok(!listed.includes(REGULAR_KEY) && !listed.includes(stored), 'status never leaks key or ciphertext');
 
   // Customers now see exactly the tier models, on the portal and on /v1/models.
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'combo/regular', tier: 'regular' }, { id: 'gpt-mini', tier: 'regular' }]);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'combo/regular', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }, { id: 'gpt-mini', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
   const { key } = await f.keys.create(customerId);
   const v1 = await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string; owned_by: string }[] };
   assert.deepEqual(v1.data.map(m => m.id), ['combo/regular', 'gpt-mini']);
@@ -202,7 +202,7 @@ test('owner connects the regular tier; customers get its models and calls use th
     const afterDisconnectV1 = (await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.map(m => m.id);
     assert.deepEqual(afterDisconnectV1, ['combo/regular', 'gpt-mini']);
     const afterDisconnectAccount = (await (await get('/api/account', customer)).json() as { models: { id: string; tier: string }[] }).models;
-    assert.deepEqual(afterDisconnectAccount, [{ id: 'combo/regular', tier: 'regular' }, { id: 'gpt-mini', tier: 'regular' }]);
+    assert.deepEqual(afterDisconnectAccount, [{ id: 'combo/regular', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }, { id: 'gpt-mini', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
     assert.equal((await chat('gpt-mini')).status, 200);
   } finally { await new Promise<void>((resolve, reject) => premium.close(error => error ? reject(error) : resolve())); }
 
@@ -227,7 +227,7 @@ test('owner connects the regular tier; customers get its models and calls use th
 
   // Disconnect returns customers to the fixture.
   assert.equal((await post('/api/owner/upstreams/regular', {}, owner, 'DELETE')).status, 204);
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'fixture-enabled', tier: 'regular' }]);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'fixture-enabled', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
 });
 
 test('plain HTTP to a non-loopback host needs explicit consent', async () => {
