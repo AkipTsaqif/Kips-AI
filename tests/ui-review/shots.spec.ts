@@ -18,7 +18,7 @@ async function mock(page: any, configured = false) {
     if (p === '/api/auth/get-session') return r.fulfill({ json: session });
     if (p === '/api/account') return r.fulfill({ json: { id: 'a', email: 'demo@example.test', isOwner: true, models: [{ id: 'fixture-enabled', tier: 'regular' }, { id: 'model-b', tier: 'premium' }] } });
     if (p === '/api/balance') return r.fulfill({ json: { balances: { regular: '123456', premium: '45678', unrestricted: '1234' }, availableCredits: '123456' } });
-    if (p === '/api/payments/options') return r.fulfill({ json: { minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, tokensRate: { idrPerMillionTokens: 15000 } } });
+    if (p === '/api/payments/options') return r.fulfill({ json: { provider: 'manual', minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [25000, 50000, 100000, 250000], tokensRates: { regular: { idrPerMillionTokens: 15000 }, premium: { idrPerMillionTokens: 30000 }, unrestricted: null }, tokensRate: { idrPerMillionTokens: 15000 } } });
     if (p === '/api/payments/quote' || p.endsWith('/quote')) return r.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, credits: '50000', expiresAt: iso(10) } });
     if (/\/api\/payments\/orders?\/[^/]+$/.test(p) || /orders\/ord_/.test(p)) return r.fulfill({ json: pending });
     if (p.includes('orders') && r.request().method() === 'POST') return r.fulfill({ json: pending });
@@ -82,5 +82,31 @@ for (const [name, w, h] of [['desktop', 1440, 900], ['mobile', 390, 844]] as con
     await page.goto('/reset?token=synthetic-token');
     await page.getByRole('heading', { name: 'Choose a new password' }).waitFor();
     await page.screenshot({ path: `${out}/${name}-reset.png`, fullPage: true });
+  });
+}
+
+for (const [name, width] of [['desktop', 1440], ['mobile', 375]] as const) {
+  test(`SumoPod shots ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mock(page);
+    const sumo = { id: 'sumo-1', reference: 'KP-SUMO', provider: 'sumopod', status: 'pending', tier: 'regular', amountIdr: 50500, surchargeIdr: 500, credits: '3333333', createdAt: iso(-1), expiresAt: iso(15), paymentUrl: 'https://pay.example.test/' };
+    await page.route('**/api/**', async (route: any) => {
+      const p = new URL(route.request().url()).pathname;
+      if (p === '/api/payments/options') return route.fulfill({ json: { provider: 'sumopod', minAmountIdr: 10000, maxAmountIdr: 1000000, presetAmountsIdr: [50000], tokensRates: { regular: { idrPerMillionTokens: 15000 } } } });
+      if (p === '/api/payments/quote') return route.fulfill({ json: { quoteId: 'q1', amountIdr: 50000, surchargeIdr: 500, credits: '3333333', expiresAt: iso(10) } });
+      if (p === '/api/payments/orders/sumo-1') return route.fulfill({ json: sumo });
+      if (p === '/api/owner/payments/provider-orders') return route.fulfill({ json: { orders: [{ ...sumo, providerFeeIdr: 700, providerNetIdr: 49800, feeShortfall: true }], nextCursor: null } });
+      return route.fallback();
+    });
+    await page.goto('/top-up');
+    await page.getByRole('button', { name: 'Rp 50,000', exact: true }).click();
+    await page.getByText('Payment fee Rp 500').waitFor();
+    await page.screenshot({ path: `${out}/${name}-sumopod-breakdown.png`, fullPage: true });
+    await page.goto('/top-up?order=sumo-1');
+    await page.getByText('Waiting for payment confirmation…').waitFor();
+    await page.screenshot({ path: `${out}/${name}-sumopod-waiting.png`, fullPage: true });
+    await page.goto('/owner/payments');
+    await page.getByText('Fee shortfall').filter({ visible: true }).first().waitFor();
+    await page.screenshot({ path: `${out}/${name}-sumopod-owner.png`, fullPage: true });
   });
 }

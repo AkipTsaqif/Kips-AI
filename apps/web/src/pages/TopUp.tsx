@@ -69,9 +69,9 @@ export function TopUp({ boundary, checking, error: sessionError }: VerifiedPorta
     setPollTimedOut(false);
     const timer = setInterval(() => {
       if (!active()) { clearInterval(timer); return; }
-      if (Date.now() - started >= 120000) { clearInterval(timer); setPollTimedOut(true); return; }
+      if (Date.now() - started >= 120000) { stopped = true; clearInterval(timer); setPollTimedOut(true); return; }
       void api.order(order.id).then(result => {
-        if (!stopped && active()) setOrder(result);
+        if (!stopped && active()) setOrder(current => current?.id === order.id ? result : current);
       }, err => { if (!stopped && active()) setError(message(err)); });
     }, 3000);
     return () => { stopped = true; clearInterval(timer); };

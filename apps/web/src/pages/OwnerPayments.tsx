@@ -278,7 +278,7 @@ export function OwnerPayments({session, error, checking, boundary}: VerifiedPort
   const [providerError, setProviderError] = useState('');
   useEffect(() => {
     let active = true;
-    void api.options().then(result => { if (active && boundary.isCurrent()) setProvider(result.provider); }, err => { if (active && boundary.isCurrent()) setProviderError(message(err)); });
+    void api.options().then(result => { if (active && boundary.isCurrent()) setProvider(result.provider === 'shopeepay-manual' ? 'manual' : result.provider); }, err => { if (active && boundary.isCurrent()) { if (err instanceof ApiError && err.status === 404) setProvider('manual'); else setProviderError(message(err)); } });
     return () => { active = false; };
   }, [boundary]);
   return <main key={session.user.id} inert={checking} aria-busy={checking} style={checking ? { visibility: 'hidden' } : undefined}>
