@@ -2,6 +2,18 @@
 
 Use your Kips API key to call available models. Replace `YOUR_MODEL` with a model ID from `GET /v1/models`. Keep your key secret. Do not put it in client-side code.
 
+## Model names
+
+Use names in the form `kips/<tier>/<name>`. The tier is `reg` for Regular, `pre` for Premium, or `unc` for Unrestricted. Examples are `kips/reg/gpt-5.6-luna`, `kips/pre/gpt-5.5`, and `kips/unc/uc-gemma-4`. List the current names with `GET /v1/models`. Replace `YOUR_MODEL` in the examples with a name from that list. Other names return an unknown-model error.
+
+The model name selects the tier balance for the call. Kips does not show provider internal model IDs; replies and errors use the Kips name.
+
+## Models page
+
+Open **Models** in the sidebar to search and filter by tier and status. It shows each model's multiplier and estimated extra input. Status is Available, Degraded (recent upstream failures), or Unavailable (no price yet).
+
+Select ▶ to run a tiny paid test. It sends a short fixed prompt and allows at most 16 output tokens. Like a Playground call, it charges the tier balance and appears in history. You can test each model once every 10 seconds.
+
 ## Hidden input tokens
 
 Providers may add built-in instructions or other processing to a call. All provider-reported input tokens are billed like your own tokens, multiplied by the model multiplier. Owner tests estimate extra input by subtracting a heuristic prompt token count from reported usage; this does not establish the exact cause or a fixed overhead. Values can vary by request and upstream route. See the estimates in GET `/v1/models` (`kips.input_overhead_tokens` and `kips.stream_input_overhead_tokens`) and in the Playground. Zero may mean no estimate is available. Chat, Messages and Responses holds include the saved estimate for the requested mode; embeddings holds do not. Final billing uses actual reported usage, not the estimate.
