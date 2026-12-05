@@ -21,6 +21,7 @@ import { registerGeneration } from './routes/v1/generation.js';
 import { registerKeys } from './routes/keys.js';
 import { registerModels } from './routes/v1/models.js';
 import { registerPlayground } from './routes/playground.js';
+import { registerCustomerModels } from './routes/models.js';
 import { registerChat } from './routes/v1/chat.js';
 import { registerEmbeddings } from './routes/v1/embeddings.js';
 import { registerMessages } from './routes/v1/messages.js';
@@ -102,6 +103,7 @@ export function createApp(options: CreateAppOptions) {
   registerKeys(app, ctx);
   registerModels(app, ctx);
   registerPlayground(app, ctx);
+  registerCustomerModels(app, ctx);
   registerChat(app, ctx);
   registerEmbeddings(app, ctx);
   registerMessages(app, ctx);
