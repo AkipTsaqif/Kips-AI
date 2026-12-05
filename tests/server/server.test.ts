@@ -133,7 +133,13 @@ test('production server serves the portal, gates Google and resolves the owner l
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(account?.isOwner, true);
-    assert.equal(Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count), 70);
+    let priceCount = 0;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      priceCount = Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count);
+      if (priceCount === 70) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(priceCount, 70);
     assert.equal((await get('/api/owner/alerts', ownerCookie)).status, 200);
     assert.equal((await get('/api/owner/alerts', customerCookie)).status, 403);
     assert.equal((await get('/api/owner/alerts')).status, 401);
