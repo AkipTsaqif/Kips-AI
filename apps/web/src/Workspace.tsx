@@ -12,6 +12,7 @@ const links = [
   { href: '/usage', label: 'Usage', icon: ChartNoAxesCombined },
   { href: '/activity', label: 'Activity', icon: ChartColumn },
   { href: '/playground', label: 'Playground', icon: MessageSquareText },
+  { href: '/models', label: 'Models', icon: Boxes },
   { href: '/docs', label: 'Docs', icon: BookOpen },
 ];
 const ownerLinks = [

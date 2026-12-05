@@ -12,6 +12,7 @@ import { OwnerPayments } from './pages/OwnerPayments.js';
 import { OwnerModels } from './pages/OwnerModels.js';
 import { OwnerAlerts } from './pages/OwnerAlerts.js';
 import { Playground } from './pages/Playground.js';
+import { Models } from './pages/Models.js';
 import { Docs } from './pages/Docs.js';
 import { usePortalSession } from './usePortalSession.js';
 import { Overview } from './pages/Overview.js';
@@ -58,6 +59,7 @@ function App() {
       : path === '/owner/models' ? <OwnerModels {...account} />
       : path === '/owner/alerts' ? <OwnerAlerts {...account} />
       : path === '/playground' ? <Playground {...account} />
+    : path === '/models' ? <Models {...account} />
       : path === '/docs' ? <Docs {...account} />
       : path === '/top-up' ? <TopUp {...account} /> : path === '/keys' ? <Keys {...account} /> : path === '/usage' ? <Usage {...account} /> : path === '/activity' ? <Activity {...account} /> : <Overview {...account} />}
   </Workspace></div>;

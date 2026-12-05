@@ -1,4 +1,6 @@
 export type MerchantQrisEntry = { version: string; merchantName: string; merchantCity: string; ownerAccountId: string; effectiveAt: string };
+export type CustomerModel = { id: string; tier: Tier; multiplier: string | null; status: 'available' | 'degraded' | 'unavailable'; inputOverheadTokens: number; streamInputOverheadTokens: number };
+export type CustomerModelTest = { ok: boolean; latencyMs: number; inputTokens: number; outputTokens: number; charged: string; reply: string };
 export type Account = { id: string; email: string; isOwner: boolean; models: { id: string; tier: Tier; inputOverheadTokens?: number; streamInputOverheadTokens?: number }[] };
 export type Price = { version: string; model: string; multiplier: string; ownerAccountId: string; effectiveAt: string };
 export type Tier = 'regular' | 'premium' | 'unrestricted';
@@ -159,6 +161,8 @@ const page = (path: string, cursor?: string) => `${path}?limit=20${cursor ? `&cu
 
 export const api = {
   account: () => request<Account>('/api/account'),
+  models: () => request<{ items: CustomerModel[] }>('/api/models'),
+  customerModelTest: (model: string) => request<CustomerModelTest>('/api/models/test', 'POST', { model }),
   prices: () => request<Price[]>('/api/owner/prices'),
   upstreams: () => request<UpstreamOverview>('/api/owner/upstreams'),
   testModel: (model: string, prompt?: string, mode: ModelTestMode = 'all') => request<ModelTestResponse>('/api/owner/model-tests', 'POST', prompt ? { model, prompt, mode } : { model, mode }),
