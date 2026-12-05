@@ -14,6 +14,7 @@ export type ModelCapabilities = {
 };
 
 export type UpstreamConnection = {
+  modelNames?: { upstreamId: string; publicName: string }[];
   tier: Tier;
   baseURL: string;
   apiKeyLast4: string;

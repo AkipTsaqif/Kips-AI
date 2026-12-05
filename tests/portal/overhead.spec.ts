@@ -1,7 +1,8 @@
 import { test, expect } from './fixture.js';
 
 test('owner edits and resets overhead for a prefixed model', async ({ page }) => {
-  const model = 'provider/mini';
+  const model = 'kips/reg/mini';
+  const upstreamModel = 'provider/mini';
   let items = [{ model, inputOverheadTokens: 2000, streamInputOverheadTokens: 4000, source: 'measured' }];
   const writes: unknown[] = [];
   let deletes = 0;
@@ -11,7 +12,7 @@ test('owner edits and resets overhead for a prefixed model', async ({ page }) =>
     if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
     if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: [] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
-    if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, duplicates: [], tiers: [{ tier: 'regular', connection: { tier: 'regular', baseURL: 'https://upstream.example.test/v1', apiKeyLast4: '0001', inputBound: 16000, outputBound: 4000, models: [model] } }] } });
+    if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, duplicates: [], tiers: [{ tier: 'regular', connection: { tier: 'regular', baseURL: 'https://upstream.example.test/v1', apiKeyLast4: '0001', inputBound: 16000, outputBound: 4000, models: [upstreamModel] } }] } });
     if (path === '/api/owner/model-overhead') return route.fulfill({ json: { items } });
     if (path === `/api/owner/model-overhead/${model}` && request.method() === 'PUT') {
       const body = request.postDataJSON();
@@ -28,6 +29,7 @@ test('owner edits and resets overhead for a prefixed model', async ({ page }) =>
   });
   await page.goto('/owner/models');
   const row = page.getByTestId(`model-${model}`);
+  await expect(row).toContainText('Upstream: provider/mini');
   await expect(row).toContainText('Hidden input ≈ 2,000 tokens (stream ≈ 4,000) · measured');
   await row.getByRole('button', { name: 'Edit hidden input' }).click();
   const dialog = page.getByRole('alertdialog');

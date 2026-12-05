@@ -16,8 +16,8 @@ test('owner connects the regular tier, sees loaded models and which need a price
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: session });
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: (current?.models ?? ['fixture-enabled']).map(id => ({ id, tier: 'regular' })) } });
-    if (path === '/api/owner/prices') return route.fulfill({ json: [{ version: '2', model: 'gpt-mini', multiplier: '1.5', ownerAccountId: 'owner', effectiveAt: '2025-01-01T00:00:00Z' }] });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: (current?.models ?? ['fixture-enabled']).map(id => ({ id: `kips/reg/${id}`, tier: 'regular' })) } });
+    if (path === '/api/owner/prices') return route.fulfill({ json: [{ version: '2', model: 'kips/reg/gpt-mini', multiplier: '1.5', ownerAccountId: 'owner', effectiveAt: '2025-01-01T00:00:00Z' }] });
     if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, customerTier: 'regular', tiers: [{ tier: 'regular', connection: current }, { tier: 'premium', connection: null }, { tier: 'unrestricted', connection: null }] } });
     if (path === '/api/owner/upstreams/regular' && request.method() === 'PUT') {
       const body = request.postDataJSON();
@@ -62,8 +62,8 @@ test('owner connects the regular tier, sees loaded models and which need a price
   expect(await page.content()).not.toContain(KEY);
   const list = page.getByRole('list', { name: 'Regular tier models' });
   await expect(list.locator(':scope > li')).toHaveCount(2);
-  await expect(page.getByTestId('model-gpt-mini')).toContainText('× 1.5');
-  await expect(page.getByTestId('model-claude-lite')).toContainText('No price');
+  await expect(page.getByTestId('model-kips/reg/gpt-mini')).toContainText('× 1.5');
+  await expect(page.getByTestId('model-kips/reg/claude-lite')).toContainText('No price');
   await expect(card.getByText('1 model has no price')).toBeVisible();
 
   // Reload calls the refresh endpoint and shows the new list.
@@ -158,16 +158,18 @@ test('shows all tier cards and warns about duplicate models', async ({ page }) =
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: session });
     if (path === '/api/account') return route.fulfill({ json: { id: 'owner', isOwner: true, models: [] } });
-    if (path === '/api/owner/prices') return route.fulfill({ json: [{ version: '1', model: 'shared-priced', multiplier: '2', ownerAccountId: 'owner', effectiveAt: '2025-01-01T00:00:00Z' }] });
-    if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, duplicates: ['shared', 'shared-priced'], tiers: [{ tier: 'regular', connection: connection(['shared', 'shared-priced', 'regular-unpriced']) }, { tier: 'premium', connection: connection(['shared', 'shared-priced', 'premium-unpriced'], { tier: 'premium' }) }, { tier: 'unrestricted', connection: null }] } });
+    if (path === '/api/owner/prices') return route.fulfill({ json: [{ version: '1', model: 'kips/reg/shared', multiplier: '2', ownerAccountId: 'owner', effectiveAt: '2025-01-01T00:00:00Z' }] });
+    if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, duplicates: ['kips/reg/shared'], tiers: [{ tier: 'regular', connection: connection(['wz/shared', 'wz/cx/shared', 'regular-unpriced']) }, { tier: 'premium', connection: connection(['premium-unpriced'], { tier: 'premium' }) }, { tier: 'unrestricted', connection: null }] } });
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/models');
   for (const tier of ['regular', 'premium', 'unrestricted']) await expect(page.getByTestId(`tier-${tier}`)).toBeVisible();
-  await expect(page.getByText('Listed by more than one tier — not offered: shared, shared-priced')).toBeVisible();
+  await expect(page.getByText('Same public name for more than one upstream model — not offered: kips/reg/shared')).toBeVisible();
   for (const tier of ['regular', 'premium']) {
     const card = page.getByTestId(`tier-${tier}`);
     await expect(card.getByText('1 model has no price')).toBeVisible();
-    for (const model of ['shared', 'shared-priced']) await expect(card.getByTestId(`model-${model}`).getByText('Not offered')).toBeVisible();
   }
+  const rows = page.getByTestId('tier-regular').getByTestId('model-kips/reg/shared');
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) await expect(row.getByText('Not offered')).toBeVisible();
 });

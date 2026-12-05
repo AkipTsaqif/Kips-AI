@@ -98,7 +98,7 @@ const counts = async () => (await f.database.query("SELECT (SELECT count(*) FROM
 test('owner tests a model for free; the test is logged and never touches balances or billing', async () => {
   const before = { balances: await balances(), counts: await counts() };
   seen.length = 0;
-  const response = await post('/api/owner/model-tests', { model: 'big', mode: 'basic' }, owner);
+  const response = await post('/api/owner/model-tests', { model: 'kips/pre/big', mode: 'basic' }, owner);
   assert.equal(response.status, 200);
   const result = await response.json() as Record<string, unknown>;
   assert.equal(result.ok, true);
@@ -117,58 +117,58 @@ test('owner tests a model for free; the test is logged and never touches balance
 
   // A failing upstream is reported and logged, not thrown.
   failChat = true;
-  const failed = await (await post('/api/owner/model-tests', { model: 'mini', mode: 'basic' }, owner)).json() as Record<string, unknown>;
+  const failed = await (await post('/api/owner/model-tests', { model: 'kips/reg/mini', mode: 'basic' }, owner)).json() as Record<string, unknown>;
   failChat = false;
   assert.equal(failed.ok, false);
   assert.match(String(failed.error), /HTTP 500/);
 
   const log = await (await get('/api/owner/model-tests', owner)).json() as { items: Record<string, unknown>[] };
-  assert.deepEqual(log.items.map(item => [item.model, item.tier, item.ok]), [['mini', 'regular', false], ['big', 'premium', true]]);
+  assert.deepEqual(log.items.map(item => [item.model, item.tier, item.ok]), [['kips/reg/mini', 'regular', false], ['kips/pre/big', 'premium', true]]);
   assert.equal(log.items[1].replyPreview, null, 'replies are not persisted');
   assert.equal(JSON.stringify(log).includes(KEYS.premium), false);
 
   // Unknown model, customers, foreign origin, append-only log.
   assert.equal((await post('/api/owner/model-tests', { model: 'nope' }, owner)).status, 404);
-  assert.equal((await post('/api/owner/model-tests', { model: 'big' }, customer)).status, 403);
+  assert.equal((await post('/api/owner/model-tests', { model: 'kips/pre/big' }, customer)).status, 403);
   assert.equal((await get('/api/owner/model-tests', customer)).status, 403);
-  assert.equal((await post('/api/owner/model-tests', { model: 'big' }, owner, 'POST', 'http://evil.test')).status, 403);
+  assert.equal((await post('/api/owner/model-tests', { model: 'kips/pre/big' }, owner, 'POST', 'http://evil.test')).status, 403);
   await assert.rejects(f.database.query('DELETE FROM owner_model_test'), /append-only/);
 });
 
 test('customer playground is billed to the model tier like an API call and marked in history', async () => {
   const ask = (model: string, messages: object[]) => post('/api/playground/completions', { model, messages }, customer);
   // Needs a price and tokens in that tier.
-  assert.equal((await ask('mini', [{ role: 'user', content: 'hi' }])).status, 503, 'no price yet');
-  for (const model of ['mini', 'big']) assert.equal((await post('/api/owner/prices', { model, multiplier: '2' }, owner)).status, 201);
-  assert.equal((await ask('big', [{ role: 'user', content: 'hi' }])).status, 402, 'no premium tokens');
+  assert.equal((await ask('kips/reg/mini', [{ role: 'user', content: 'hi' }])).status, 503, 'no price yet');
+  for (const model of ['kips/reg/mini', 'kips/pre/big']) assert.equal((await post('/api/owner/prices', { model, multiplier: '2' }, owner)).status, 201);
+  assert.equal((await ask('kips/pre/big', [{ role: 'user', content: 'hi' }])).status, 402, 'no premium tokens');
   await f.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE user_id = $1 AND tier = 'premium'", [customerId]);
 
   seen.length = 0;
-  const response = await ask('big', [{ role: 'system', content: 'be brief' }, { role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }, { role: 'user', content: 'again' }]);
+  const response = await ask('kips/pre/big', [{ role: 'system', content: 'be brief' }, { role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }, { role: 'user', content: 'again' }]);
   assert.equal(response.status, 200);
   const reply = await response.json() as { choices: { message: { content: string } }[]; usage: { total_tokens: number }; kips: { tier: string; latencyMs: number } };
-  assert.equal(reply.choices[0].message.content, 'big saw 4 messages', 'whole conversation is sent');
+  assert.equal(reply.choices[0].message.content, 'kips/pre/big saw 4 messages', 'whole conversation is sent');
   assert.equal(reply.usage.total_tokens, 10);
   assert.equal(reply.kips.tier, 'premium');
   assert.equal(seen[0].auth, `Bearer ${KEYS.premium}`);
   assert.equal(seen[0].body?.max_tokens, 50);
-  // 10 tokens × multiplier 2 = 20 tokens from Premium only.
+  // 10 tokens Ã— multiplier 2 = 20 tokens from Premium only.
   const after = await balances();
   assert.equal(after.premium, String(1000000000 - 20_000_000));
   assert.equal(after.regular, '0');
   const history = await (await get('/api/history/calls', customer)).json() as { items: { model: string; tier: string; source: string; creditsDeducted: string }[] };
-  assert.deepEqual(history.items.map(item => [item.model, item.tier, item.source, item.creditsDeducted]), [['big', 'premium', 'playground', '20']]);
+  assert.deepEqual(history.items.map(item => [item.model, item.tier, item.source, item.creditsDeducted]), [['kips/pre/big', 'premium', 'playground', '20']]);
 
   // Session-only and same-origin; streaming is refused; reservation source is frozen.
-  assert.equal((await post('/api/playground/completions', { model: 'big', messages: [{ role: 'user', content: 'x' }] })).status, 401);
-  assert.equal((await post('/api/playground/completions', { model: 'big', messages: [{ role: 'user', content: 'x' }] }, customer, 'POST', null)).status, 403);
-  assert.equal((await post('/api/playground/completions', { model: 'big', stream: true, messages: [{ role: 'user', content: 'x' }] }, customer)).status, 400);
+  assert.equal((await post('/api/playground/completions', { model: 'kips/pre/big', messages: [{ role: 'user', content: 'x' }] })).status, 401);
+  assert.equal((await post('/api/playground/completions', { model: 'kips/pre/big', messages: [{ role: 'user', content: 'x' }] }, customer, 'POST', null)).status, 403);
+  assert.equal((await post('/api/playground/completions', { model: 'kips/pre/big', stream: true, messages: [{ role: 'user', content: 'x' }] }, customer)).status, 400);
   assert.equal((await ask('nope', [{ role: 'user', content: 'x' }])).status, 404);
   await assert.rejects(f.database.query("UPDATE billing_reservation SET source = 'api'"), /invalid billing reservation transition/);
 
   // API calls are still recorded as 'api'.
   const { key } = await f.keys.create(customerId);
-  const api = await fetch(`${root}/v1/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'big', messages: [{ role: 'user', content: 'hi' }] }) });
+  const api = await fetch(`${root}/v1/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'kips/pre/big', messages: [{ role: 'user', content: 'hi' }] }) });
   assert.equal(api.status, 200);
   const sources = (await (await get('/api/history/calls', customer)).json() as { items: { source: string }[] }).items.map(item => item.source);
   assert.deepEqual(sources, ['api', 'playground']);
@@ -176,7 +176,7 @@ test('customer playground is billed to the model tier like an API call and marke
   // Upstream failure releases the hold: no charge.
   const beforeFail = (await balances()).premium;
   failChat = true;
-  assert.equal((await ask('big', [{ role: 'user', content: 'x' }])).status, 502);
+  assert.equal((await ask('kips/pre/big', [{ role: 'user', content: 'x' }])).status, 502);
   failChat = false;
   assert.equal((await balances()).premium, beforeFail);
 });

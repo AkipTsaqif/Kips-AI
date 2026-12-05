@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { UpstreamError, type Tier } from '../../gateway/upstream.js';
 import { TIERS } from '../../gateway/upstream.js';
 import type { AppContext } from '../../context.js';
+import { publicModelName } from '../../gateway/model-names.js';
 
 export function registerOwnerUpstreams(app: FastifyInstance, ctx: AppContext) {
   const upstreamError = (reply: FastifyReply, error: unknown) => {
@@ -13,8 +14,9 @@ export function registerOwnerUpstreams(app: FastifyInstance, ctx: AppContext) {
     const tiers = await Promise.all(TIERS.map(async tier => ({ tier, connection: await ctx.upstreams!.status(tier) })));
     const seen = new Set<string>();
     const duplicates = new Set<string>();
-    for (const { connection } of tiers) for (const model of connection?.models ?? []) { if (seen.has(model)) duplicates.add(model); else seen.add(model); }
-    return { available: true, envOverride: Boolean(ctx.omniRoute), customerTier: 'regular', tiers, duplicates: [...duplicates].sort() };
+    for (const { tier, connection } of tiers) for (const upstreamId of connection?.models ?? []) { const model = publicModelName(tier, upstreamId); if (seen.has(model)) duplicates.add(model); else seen.add(model); }
+    const publicTiers = tiers.map(({ tier, connection }) => ({ tier, connection: connection && { ...connection, modelNames: connection.models.map(upstreamId => ({ upstreamId, publicName: publicModelName(tier, upstreamId) })) } }));
+    return { available: true, envOverride: Boolean(ctx.omniRoute), customerTier: 'regular', tiers: publicTiers, duplicates: [...duplicates].sort() };
   });
   app.put<{ Params: { tier: Tier }; Body: {
     baseURL: string;

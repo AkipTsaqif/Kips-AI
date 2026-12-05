@@ -98,12 +98,12 @@ test('owner tests a model from Owner models and sees the log', async ({ page }) 
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/get-session') return route.fulfill({ json: ownerSession });
-    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: [{ id: 'mini', tier: 'regular' }, { id: 'broken', tier: 'regular' }] } });
+    if (path === '/api/account') return route.fulfill({ json: { id: 'owner', email: 'owner@example.test', isOwner: true, models: [{ id: 'kips/reg/mini', tier: 'regular' }, { id: 'kips/reg/broken', tier: 'regular' }] } });
     if (path === '/api/owner/prices') return route.fulfill({ json: [] });
     if (path === '/api/owner/upstreams') return route.fulfill({ json: { available: true, envOverride: false, customerTier: 'regular', duplicates: [], tiers: [{ tier: 'regular', connection }, { tier: 'premium', connection: null }, { tier: 'unrestricted', connection: null }] } });
     if (path === '/api/owner/model-tests' && request.method() === 'POST') {
       const { model } = request.postDataJSON();
-      const result = model === 'mini'
+      const result = model === 'kips/reg/mini'
         ? { id: `t${tests.length}`, tier: 'regular', model, ok: true, latencyMs: 812, inputTokens: 12, outputTokens: 2, finishReason: 'stop', reply: 'OK' }
         : { id: `t${tests.length}`, tier: 'regular', model, ok: false, latencyMs: 30, error: 'OmniRoute returned an error (HTTP 404)' };
       tests.unshift({ ...result, replyPreview: (result as { reply?: string }).reply ?? null, createdAt: '2025-01-01T00:00:00Z' });
@@ -113,13 +113,13 @@ test('owner tests a model from Owner models and sees the log', async ({ page }) 
     return route.fulfill({ status: 404 });
   });
   await page.goto('/owner/models');
-  await page.getByRole('button', { name: 'Test mini' }).click();
-  await expect(page.getByTestId('test-result-mini')).toContainText('Works');
-  await expect(page.getByTestId('test-result-mini')).toContainText('12 in / 2 out');
-  await expect(page.getByTestId('test-result-mini')).toContainText('“OK”');
-  await page.getByRole('button', { name: 'Test broken' }).click();
-  await expect(page.getByTestId('test-result-broken')).toContainText('Failed');
-  await expect(page.getByTestId('test-result-broken')).toContainText('HTTP 404');
+  await page.getByRole('button', { name: 'Test kips/reg/mini' }).click();
+  await expect(page.getByTestId('test-result-kips/reg/mini')).toContainText('Works');
+  await expect(page.getByTestId('test-result-kips/reg/mini')).toContainText('12 in / 2 out');
+  await expect(page.getByTestId('test-result-kips/reg/mini')).toContainText('“OK”');
+  await page.getByRole('button', { name: 'Test kips/reg/broken' }).click();
+  await expect(page.getByTestId('test-result-kips/reg/broken')).toContainText('Failed');
+  await expect(page.getByTestId('test-result-kips/reg/broken')).toContainText('HTTP 404');
   const log = page.getByRole('list', { name: 'Recent model tests' });
   await expect(log.getByRole('listitem')).toHaveCount(2);
   await expect(page.getByText('not charged to any customer')).toBeVisible();

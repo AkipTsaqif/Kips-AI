@@ -12,7 +12,8 @@ import { createModelHealth } from '../../apps/api/src/gateway/health.js';
 const SECRET = 'readiness-test-upstream-secret-at-least-32-chars';
 const UPSTREAM_KEY = 'sk-readiness-loopback-key-0001';
 const origin = 'http://127.0.0.1:3000';
-const MODEL = 'ready-model';
+const UPSTREAM_MODEL = 'ready-model';
+const MODEL = 'kips/reg/ready-model';
 
 type RequestEntry = { path: string; method: string; body?: Record<string, unknown>; authorization?: string };
 const seen: RequestEntry[] = [];
@@ -48,7 +49,7 @@ before(async () => {
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
         object: 'list',
         data: [{
-          id: MODEL,
+          id: UPSTREAM_MODEL,
           object: 'model',
           context_length: 8192,
           max_output_tokens: 1024,
@@ -160,7 +161,7 @@ test('loads capabilities and settings, then becomes ready only after basic and s
   assert.equal(connection.timeoutIdleMs, 234_000);
   assert.equal(connection.timeoutTotalMs, 345_000);
   assert.equal(connection.trustedPrivateHttp, true);
-  assert.deepEqual((connection.capabilities as Record<string, unknown>)[MODEL], {
+  assert.deepEqual((connection.capabilities as Record<string, unknown>)[UPSTREAM_MODEL], {
     contextLength: 8192,
     maxOutputTokens: 1024,
     vision: true,
@@ -176,7 +177,7 @@ test('loads capabilities and settings, then becomes ready only after basic and s
     ['regular'],
   )).rows[0];
   assert.deepEqual([stored.default_output_hold, stored.timeout_first_token_ms, stored.timeout_idle_ms, stored.timeout_total_ms, stored.trusted_private_http], [777, 123000, 234000, 345000, true]);
-  assert.deepEqual(stored.capabilities[MODEL].pricingUsdPerMillion, { input: 0.1, output: 0.2 });
+  assert.deepEqual(stored.capabilities[UPSTREAM_MODEL].pricingUsdPerMillion, { input: 0.1, output: 0.2 });
 
   let readiness = await (await get('/api/owner/readiness')).json() as { items: Record<string, unknown>[] };
   let item = readiness.items.find(candidate => candidate.model === MODEL)!;
@@ -186,7 +187,7 @@ test('loads capabilities and settings, then becomes ready only after basic and s
   assert.equal(item.lastBasic, null);
   assert.equal(item.lastStream, null);
   assert.equal(item.ready, false);
-  assert.deepEqual(item.capabilities, connection.capabilities && (connection.capabilities as Record<string, unknown>)[MODEL]);
+  assert.deepEqual(item.capabilities, connection.capabilities && (connection.capabilities as Record<string, unknown>)[UPSTREAM_MODEL]);
   assert.deepEqual(item.blockers, ['No price', 'Basic test not passed', 'Stream test not passed']);
 
   seen.length = 0;

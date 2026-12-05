@@ -3,6 +3,7 @@ import { formatUnits } from '../../billing/fixed.js';
 import type { AppContext } from '../../context.js';
 import { TIERS, type Tier } from '../../gateway/upstream.js';
 import { modelCapabilities } from './model-tests.js';
+import { publicModelName } from '../../gateway/model-names.js';
 
 type TestSummary = { ok: boolean; at: string; ttftMs?: number | null };
 type HealthSummary = { since: string | null; failures: number; lastError: string | null };
@@ -70,7 +71,7 @@ function blockerList(input: {
 }) {
   const blockers: string[] = [];
   if (!input.connected) blockers.push('Not connected');
-  if (input.duplicate) blockers.push('Listed by more than one tier');
+  if (input.duplicate) blockers.push('Multiple upstream models have the same public name');
   if (!input.priced) blockers.push('No price');
   if (!input.lastBasic?.ok) blockers.push('Basic test not passed');
   if (!input.lastStream?.ok) blockers.push('Stream test not passed');
@@ -84,7 +85,7 @@ async function connectionRows(ctx: AppContext): Promise<Connection[]> {
   const values = await Promise.all(TIERS.map(async tier => {
     const connection = await ctx.upstreams!.status(tier);
     if (!connection) return null;
-    return { tier, models: connection.models, capabilities: statusCapabilities(connection) };
+    return { tier, models: connection.models.map(model => publicModelName(tier, model)), capabilities: statusCapabilities(connection) };
   }));
   return values.filter((value): value is Connection => value !== null);
 }
@@ -159,6 +160,7 @@ export function registerOwnerReadiness(app: FastifyInstance, ctx: AppContext) {
     preHandler: [ctx.requireOrigin, ctx.requireOwner],
     schema: { params: { type: 'object', required: ['model'], properties: { model: { type: 'string', minLength: 1, maxLength: 300 } } } },
   }, async (request, reply) => {
+    if (!(await ctx.modelRoute()).has(request.params.model)) return reply.code(400).send({ error: 'This model is not offered.', code: 'model_not_found' });
     await ctx.database.query('DELETE FROM model_health WHERE model = $1', [request.params.model]);
     return reply.send({ cleared: true, model: request.params.model });
   });

@@ -12,7 +12,8 @@ import { estimateChatHold } from '../../apps/api/src/gateway/estimate.js';
 
 const SECRET = 'overhead-test-upstream-secret-at-least-32-chars';
 const origin = 'http://127.0.0.1:3000';
-const MODEL = 'overhead-model';
+const MODEL = 'kips/reg/overhead-model';
+const UPSTREAM_MODEL = 'overhead-model';
 const HIDDEN = 2000, STREAM_HIDDEN = 4000;
 
 async function readBody(request: IncomingMessage) {
@@ -33,7 +34,7 @@ let owner = '', customer = '', customerId = '';
 before(async () => {
   upstream = createServer(async (request, response) => {
     const path = new URL(request.url ?? '/', 'http://fake').pathname;
-    if (path === '/v1/models') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: MODEL }] })); return; }
+    if (path === '/v1/models') { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: UPSTREAM_MODEL }] })); return; }
     if (path !== '/v1/chat/completions') { response.writeHead(404).end(); return; }
     const body = JSON.parse(await readBody(request));
     if (body.stream === true) {
@@ -97,11 +98,11 @@ test('owner model test measures hidden input for normal and streamed calls', asy
 });
 
 test('manual override is kept across later tests; reset removes it', async () => {
-  assert.equal((await send('PUT', `/api/owner/model-overhead/${MODEL}`, { inputOverheadTokens: 1234, streamInputOverheadTokens: 2345 })).status, 200);
+  assert.equal((await send('PUT', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`, { inputOverheadTokens: 1234, streamInputOverheadTokens: 2345 })).status, 200);
   assert.equal((await send('POST', '/api/owner/model-tests', { model: MODEL, mode: 'all' })).status, 200);
   let [row] = await overheadRows();
   assert.deepEqual([row.inputOverheadTokens, row.streamInputOverheadTokens, row.source], [1234, 2345, 'manual']);
-  assert.equal((await send('DELETE', `/api/owner/model-overhead/${MODEL}`)).status < 300, true);
+  assert.equal((await send('DELETE', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`)).status < 300, true);
   assert.equal((await overheadRows()).length, 0);
   // Measure again for the remaining tests.
   assert.equal((await send('POST', '/api/owner/model-tests', { model: MODEL, mode: 'all' })).status, 200);
@@ -109,14 +110,30 @@ test('manual override is kept across later tests; reset removes it', async () =>
   assert.equal(row.source, 'measured');
 });
 
+test('owner and key settings only accept offered public names', async () => {
+  const raw = encodeURIComponent(UPSTREAM_MODEL);
+  const pub = encodeURIComponent(MODEL);
+  const values = { inputOverheadTokens: 1, streamInputOverheadTokens: 1 };
+  assert.equal((await send('PUT', `/api/owner/model-overhead/${raw}`, values)).status, 400);
+  assert.equal((await send('DELETE', `/api/owner/model-overhead/${raw}`)).status, 400);
+  assert.equal((await send('POST', `/api/owner/model-health/${raw}/clear`)).status, 400);
+  assert.equal((await send('POST', `/api/owner/model-health/${pub}/clear`)).status, 200);
+  assert.equal((await send('POST', '/api/keys', { name: 'invalid', allowedModels: [UPSTREAM_MODEL] }, customer)).status, 400);
+  const created = await send('POST', '/api/keys', { name: 'public', allowedModels: [MODEL] }, customer);
+  assert.equal(created.status, 201);
+  const key = await created.json() as { id: string };
+  assert.equal((await send('PATCH', `/api/keys/${key.id}`, { allowedModels: [UPSTREAM_MODEL] }, customer)).status, 400);
+  assert.equal((await send('PATCH', `/api/keys/${key.id}`, { allowedModels: [MODEL] }, customer)).status, 204);
+});
+
 test('only the owner can change overhead, and only from the portal origin', async () => {
-  assert.equal((await send('PUT', `/api/owner/model-overhead/${MODEL}`, { inputOverheadTokens: 1, streamInputOverheadTokens: 1 }, customer)).status, 403);
-  assert.equal((await send('PUT', `/api/owner/model-overhead/${MODEL}`, { inputOverheadTokens: 1, streamInputOverheadTokens: 1 }, owner, null)).status, 403);
+  assert.equal((await send('PUT', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`, { inputOverheadTokens: 1, streamInputOverheadTokens: 1 }, customer)).status, 403);
+  assert.equal((await send('PUT', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`, { inputOverheadTokens: 1, streamInputOverheadTokens: 1 }, owner, null)).status, 403);
   for (const invalid of [-1, 1.5, 1000001]) {
-    assert.equal((await send('PUT', `/api/owner/model-overhead/${MODEL}`, { inputOverheadTokens: invalid, streamInputOverheadTokens: 1 })).status, 400);
+    assert.equal((await send('PUT', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`, { inputOverheadTokens: invalid, streamInputOverheadTokens: 1 })).status, 400);
   }
-  assert.equal((await send('DELETE', `/api/owner/model-overhead/${MODEL}`, undefined, customer)).status, 403);
-  assert.equal((await send('DELETE', `/api/owner/model-overhead/${MODEL}`, undefined, owner, null)).status, 403);
+  assert.equal((await send('DELETE', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`, undefined, customer)).status, 403);
+  assert.equal((await send('DELETE', `/api/owner/model-overhead/${encodeURIComponent(MODEL)}`, undefined, owner, null)).status, 403);
 });
 
 test('customers see the overhead, holds include it, and charges are unchanged', async () => {

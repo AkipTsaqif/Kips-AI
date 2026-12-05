@@ -38,8 +38,9 @@ export function registerKeys(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/keys', { preHandler: ctx.requireOrigin }, async (request, reply) => {
     const user = await ctx.session(request);
     if (!user) return reply.code(401).send({ error: 'Unauthorized' });
+    const models = await ctx.modelRoute();
     const changes = parseChanges(request.body);
-    if (!changes) return reply.code(400).send({ error: 'Invalid key settings' });
+    if (!changes || (changes.allowedModels && changes.allowedModels.some(model => !models.has(model)))) return reply.code(400).send({ error: 'Invalid key settings' });
     try { return reply.code(201).send(await manager.create(user.user.id, changes)); }
     catch (error) {
       if ((error as { constraint?: string }).constraint === 'api_key_user_name') return reply.code(409).send({ error: 'name_taken' });
@@ -49,8 +50,9 @@ export function registerKeys(app: FastifyInstance, ctx: AppContext) {
   app.patch<{ Params: { id: string } }>('/api/keys/:id', { preHandler: ctx.requireOrigin }, async (request, reply) => {
     const user = await ctx.session(request);
     if (!user) return reply.code(401).send({ error: 'Unauthorized' });
+    const models = await ctx.modelRoute();
     const changes = parseChanges(request.body);
-    if (!changes) return reply.code(400).send({ error: 'Invalid key settings' });
+    if (!changes || (changes.allowedModels && changes.allowedModels.some(model => !models.has(model)))) return reply.code(400).send({ error: 'Invalid key settings' });
     try {
       return await manager.update(user.user.id, request.params.id, changes) ? reply.code(204).send() : reply.code(404).send({ error: 'Not found' });
     } catch (error) {

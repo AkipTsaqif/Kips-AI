@@ -124,27 +124,32 @@ test('owner connects the regular tier; customers get its models and calls use th
   assert.ok(!listed.includes(REGULAR_KEY) && !listed.includes(stored), 'status never leaks key or ciphertext');
 
   // Customers now see exactly the tier models, on the portal and on /v1/models.
-  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'combo/regular', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }, { id: 'gpt-mini', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
+  assert.deepEqual((await (await get('/api/account', customer)).json() as { models: unknown[] }).models, [{ id: 'kips/reg/regular', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }, { id: 'kips/reg/gpt-mini', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
   const { key } = await f.keys.create(customerId);
   const v1 = await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string; owned_by: string }[] };
-  assert.deepEqual(v1.data.map(m => m.id), ['combo/regular', 'gpt-mini']);
+  assert.deepEqual(v1.data.map(m => m.id), ['kips/reg/regular', 'kips/reg/gpt-mini']);
   assert.ok(v1.data.every(m => m.owned_by === 'kips'), 'upstream provider names are not exposed');
 
   // Unpriced models refuse calls; pricing accepts only tier models.
   const chat = (model: string) => fetch(`${root}/v1/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }] }) });
   assert.equal((await chat('fixture-enabled')).status, 404, 'fixture model is gone once a tier is connected');
+  const raw = await chat('combo/regular');
+  assert.equal(raw.status, 404);
+  const rawBody = await raw.text();
+  assert.match(rawBody, /model/i);
+  assert.ok(!rawBody.includes('combo/regular'), 'error does not expose upstream id');
   await f.database.query('UPDATE customer_balance SET credits = 1000000000 WHERE user_id = $1', [customerId]);
   await f.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE tier = 'regular' AND user_id = $1", [customerId]);
-  assert.equal((await chat('gpt-mini')).status, 503, 'no price yet');
+  assert.equal((await chat('kips/reg/gpt-mini')).status, 503, 'no price yet');
   assert.equal((await post('/api/owner/prices', { model: 'fixture-enabled', multiplier: '1' }, owner)).status, 400);
-  assert.equal((await post('/api/owner/prices', { model: 'gpt-mini', multiplier: '1' }, owner)).status, 201);
+  assert.equal((await post('/api/owner/prices', { model: 'kips/reg/gpt-mini', multiplier: '1' }, owner)).status, 201);
 
   // A priced call goes to OmniRoute with the requested model, the tier key and the output bound.
   seen.length = 0;
-  const response = await chat('gpt-mini');
+  const response = await chat('kips/reg/gpt-mini');
   assert.equal(response.status, 200);
   const completion = await response.json() as { choices: { message: { content: string } }[]; usage: { total_tokens: number } };
-  assert.equal(completion.choices[0].message.content, 'hello from gpt-mini');
+  assert.equal(completion.choices[0].message.content, 'hello from kips/reg/gpt-mini');
   assert.equal(completion.usage.total_tokens, 5);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].path, '/v1/chat/completions');
@@ -155,7 +160,7 @@ test('owner connects the regular tier; customers get its models and calls use th
   assert.equal(balancesAfterRegular.find(r => r.tier === 'regular').credits, '995000000');
   assert.equal(balancesAfterRegular.find(r => r.tier === 'premium').credits, '0');
   const ledger = (await f.database.query("SELECT amount FROM billing_ledger WHERE kind = 'charge' ORDER BY created_at DESC LIMIT 1")).rows[0].amount;
-  assert.equal(ledger, '-5000000', '5 tokens × 1.0');
+  assert.equal(ledger, '-5000000', '5 tokens Ã— 1.0');
   const reservation = (await f.database.query("SELECT input_bound, output_bound FROM billing_reservation ORDER BY created_at DESC LIMIT 1")).rows[0];
   assert.deepEqual([reservation.input_bound, reservation.output_bound], ['100', '50'], 'tier bounds used for the hold');
 
@@ -177,33 +182,34 @@ test('owner connects the regular tier; customers get its models and calls use th
     const address = premium.address();
     if (!address || typeof address === 'string') throw new Error('No premium address');
     assert.equal((await post('/api/owner/upstreams/premium', { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: premiumKey, inputBound: 70, outputBound: 30 }, owner, 'PUT')).status, 200);
-    assert.deepEqual((await (await get('/api/owner/upstreams', owner)).json() as { duplicates: string[] }).duplicates, ['gpt-mini']);
-    assert.equal((await chat('gpt-mini')).status, 404);
-    assert.ok(!(await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.some(m => m.id === 'gpt-mini'));
-    assert.ok(!(await (await get('/api/account', customer)).json() as { models: { id: string }[] }).models.some(m => m.id === 'gpt-mini'));
-    assert.ok((await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.some(m => m.id === 'premium-model'));
-    assert.ok((await (await get('/api/account', customer)).json() as { models: { id: string; tier: string }[] }).models.some(m => m.id === 'premium-model' && m.tier === 'premium'));
-    assert.equal((await post('/api/owner/prices', { model: 'premium-model', multiplier: '1' }, owner)).status, 201);
+    assert.deepEqual((await (await get('/api/owner/upstreams', owner)).json() as { duplicates: string[] }).duplicates, []);
+    assert.equal((await chat('kips/reg/gpt-mini')).status, 200);
+    assert.ok((await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.some(m => m.id === 'kips/reg/gpt-mini'));
+    assert.ok((await (await get('/api/account', customer)).json() as { models: { id: string }[] }).models.some(m => m.id === 'kips/reg/gpt-mini'));
+    assert.ok((await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.some(m => m.id === 'kips/pre/premium-model'));
+    assert.ok((await (await get('/api/account', customer)).json() as { models: { id: string; tier: string }[] }).models.some(m => m.id === 'kips/pre/premium-model' && m.tier === 'premium'));
+    assert.equal((await post('/api/owner/prices', { model: 'kips/pre/premium-model', multiplier: '1' }, owner)).status, 201);
     premiumSeen.length = 0;
-    assert.equal((await chat('premium-model')).status, 402);
+    assert.equal((await chat('kips/pre/premium-model')).status, 402);
     assert.equal(premiumSeen.length, 0);
     const before = (await f.database.query('SELECT tier, credits FROM customer_tier_balance WHERE user_id = $1 ORDER BY tier', [customerId])).rows;
     await f.database.query("UPDATE customer_tier_balance SET credits = 1000000000 WHERE user_id = $1 AND tier = 'premium'", [customerId]);
-    assert.equal((await chat('premium-model')).status, 200);
+    assert.equal((await chat('kips/pre/premium-model')).status, 200);
     assert.equal(premiumSeen[0].auth, `Bearer ${premiumKey}`);
+    assert.equal(premiumSeen[0].body?.model, 'premium-model');
     assert.equal(premiumSeen[0].body?.max_tokens, 30);
-    const premiumReservation = (await f.database.query("SELECT tier, input_bound, output_bound FROM billing_reservation WHERE model = 'premium-model' ORDER BY created_at DESC LIMIT 1")).rows[0];
+    const premiumReservation = (await f.database.query("SELECT tier, input_bound, output_bound FROM billing_reservation WHERE model = 'kips/pre/premium-model' ORDER BY created_at DESC LIMIT 1")).rows[0];
     assert.deepEqual([premiumReservation.tier, premiumReservation.input_bound, premiumReservation.output_bound], ['premium', '70', '30']);
     const after = (await f.database.query('SELECT tier, credits FROM customer_tier_balance WHERE user_id = $1 ORDER BY tier', [customerId])).rows;
     assert.equal(after.find(r => r.tier === 'premium').credits, '995000000');
     assert.equal(after.find(r => r.tier === 'regular').credits, before.find(r => r.tier === 'regular').credits);
     assert.equal((await post('/api/owner/upstreams/premium', {}, owner, 'DELETE')).status, 204);
-    assert.equal((await chat('premium-model')).status, 404);
+    assert.equal((await chat('kips/pre/premium-model')).status, 404);
     const afterDisconnectV1 = (await (await fetch(`${root}/v1/models`, { headers: { authorization: `Bearer ${key}` } })).json() as { data: { id: string }[] }).data.map(m => m.id);
-    assert.deepEqual(afterDisconnectV1, ['combo/regular', 'gpt-mini']);
+    assert.deepEqual(afterDisconnectV1, ['kips/reg/regular', 'kips/reg/gpt-mini']);
     const afterDisconnectAccount = (await (await get('/api/account', customer)).json() as { models: { id: string; tier: string }[] }).models;
-    assert.deepEqual(afterDisconnectAccount, [{ id: 'combo/regular', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }, { id: 'gpt-mini', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
-    assert.equal((await chat('gpt-mini')).status, 200);
+    assert.deepEqual(afterDisconnectAccount, [{ id: 'kips/reg/regular', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }, { id: 'kips/reg/gpt-mini', tier: 'regular', inputOverheadTokens: 0, streamInputOverheadTokens: 0 }]);
+    assert.equal((await chat('kips/reg/gpt-mini')).status, 200);
   } finally { await new Promise<void>((resolve, reject) => premium.close(error => error ? reject(error) : resolve())); }
 
   // Refresh keeps the old list on failure and records the error; then recovers.

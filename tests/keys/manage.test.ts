@@ -101,7 +101,7 @@ test('API key management supports names, allowlists, limits, usage and ownership
 
   const createdResponse = await post('/api/keys', {
     name: ' Production key ',
-    allowedModels: ['gpt-mini', 'claude-lite'],
+    allowedModels: ['fixture-enabled'],
     limits: [
       { tier: 'regular', tokens: 3, period: 'daily' },
       { tier: 'premium', tokens: 20, period: 'weekly' },
@@ -121,7 +121,7 @@ test('API key management supports names, allowlists, limits, usage and ownership
   assert.equal(firstList.length, 1);
   assert.equal(firstList[0].id, created.id);
   assert.equal(firstList[0].name, 'Production key');
-  assert.deepEqual(firstList[0].allowed_models, ['gpt-mini', 'claude-lite']);
+  assert.deepEqual(firstList[0].allowed_models, ['fixture-enabled']);
   assert.equal(firstList[0].revoked_at, null);
   assert.equal(firstList[0].last_used_at, null);
   assert.ok(firstList[0].created_at);

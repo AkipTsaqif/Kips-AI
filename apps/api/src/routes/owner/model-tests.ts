@@ -3,6 +3,7 @@ import { estimateTextTokens } from '../../gateway/estimate.js';
 import type { FastifyInstance } from 'fastify';
 import { fixtureStream, pieces, usage } from '../../fixture.js';
 import type { AppContext } from '../../context.js';
+import { publicModelName } from '../../gateway/model-names.js';
 import { openApiKey, type Tier } from '../../gateway/upstream.js';
 
 const OWNER_TEST_MAX_TOKENS = 64;
@@ -263,11 +264,13 @@ function routeOutputCap(route: Awaited<ReturnType<AppContext['modelRoute']>> ext
 export async function modelCapabilities(ctx: AppContext, tier: Tier, model: string): Promise<RecordValue> {
   const status = ctx.upstreams ? await ctx.upstreams.status(tier) : null;
   const statusValue = status as unknown as RecordValue | null;
-  const fromStatus = capabilityForModel(statusValue?.capabilities, model);
+  const matches = status?.models.filter(id => publicModelName(tier, id) === model) ?? [];
+  const upstreamModel = matches.length === 1 ? matches[0] : model;
+  const fromStatus = capabilityForModel(statusValue?.capabilities, upstreamModel);
   if (fromStatus) return fromStatus;
   if (!ctx.upstreams) return {};
   const result = await ctx.database.query<{ capabilities: unknown }>('SELECT capabilities FROM upstream_tier WHERE tier = $1', [tier]);
-  return capabilityForModel(result.rows[0]?.capabilities, model) ?? {};
+  return capabilityForModel(result.rows[0]?.capabilities, upstreamModel) ?? {};
 }
 
 function capabilityForModel(value: unknown, model: string): RecordValue | null {
@@ -331,6 +334,7 @@ async function streamWithAdapter(route: Awaited<ReturnType<AppContext['modelRout
 async function runMode(ctx: AppContext, route: Awaited<ReturnType<AppContext['modelRoute']>> extends Map<string, infer R> ? R : never, model: string, prompt: string, mode: TestMode): Promise<ModeResult> {
   const started = Date.now();
   try {
+    model = route.upstreamModel;
     const probe = await probeFor(ctx, route.tier);
     if (mode === 'basic') {
       const value = probe
@@ -378,12 +382,14 @@ export function registerOwnerModelTests(app: FastifyInstance, ctx: AppContext) {
   app.put<{ Params: { model: string }; Body: { inputOverheadTokens: number; streamInputOverheadTokens: number } }>('/api/owner/model-overhead/:model', {
     preHandler: [ctx.requireOrigin, ctx.requireOwner],
     schema: { params: { type: 'object', required: ['model'], properties: { model: { type: 'string', minLength: 1, maxLength: 300 } } }, body: { type: 'object', additionalProperties: false, required: ['inputOverheadTokens', 'streamInputOverheadTokens'], properties: { inputOverheadTokens: { type: 'integer', minimum: 0, maximum: 1000000 }, streamInputOverheadTokens: { type: 'integer', minimum: 0, maximum: 1000000 } } } },
-  }, async request => {
+  }, async (request, reply) => {
+    if (!(await ctx.modelRoute()).has(request.params.model)) return reply.code(400).send({ error: 'This model is not offered.', code: 'model_not_found' });
     await ctx.database.query(`INSERT INTO model_overhead (model,input_overhead_tokens,stream_input_overhead_tokens,source,updated_by) VALUES ($1,$2,$3,'manual',$4) ON CONFLICT (model) DO UPDATE SET input_overhead_tokens=EXCLUDED.input_overhead_tokens, stream_input_overhead_tokens=EXCLUDED.stream_input_overhead_tokens, source='manual', updated_at=clock_timestamp(), updated_by=EXCLUDED.updated_by`, [request.params.model, request.body.inputOverheadTokens, request.body.streamInputOverheadTokens, ctx.ownerId()]);
     ctx.overhead.invalidate(request.params.model);
     return { ok: true };
   });
-  app.delete<{ Params: { model: string } }>('/api/owner/model-overhead/:model', { preHandler: [ctx.requireOrigin, ctx.requireOwner] }, async request => {
+  app.delete<{ Params: { model: string } }>('/api/owner/model-overhead/:model', { preHandler: [ctx.requireOrigin, ctx.requireOwner] }, async (request, reply) => {
+    if (!(await ctx.modelRoute()).has(request.params.model)) return reply.code(400).send({ error: 'This model is not offered.', code: 'model_not_found' });
     await ctx.database.query('DELETE FROM model_overhead WHERE model=$1', [request.params.model]);
     ctx.overhead.invalidate(request.params.model);
     return { ok: true };

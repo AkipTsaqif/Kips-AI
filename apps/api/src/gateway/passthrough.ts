@@ -9,6 +9,9 @@ import { DEFAULT_UPSTREAM_SETTINGS } from './upstream.js';
 import { normalizeBaseURL } from './omniroute.js';
 import { writeSse } from './sse.js';
 import { createModelHealth } from './health.js';
+import { ModelTextRewriter, sanitizeModels } from './model-names.js';
+import { StreamText } from './stream-text.js';
+export { sanitizeModels } from './model-names.js';
 
 export type Endpoint = 'embeddings' | 'messages' | 'responses';
 type Obj = Record<string, any>;
@@ -83,6 +86,12 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
   const expire = () => { timedOut = true; controller.abort(); };
   const armPhase = (ms: number) => { if (phaseTimeout) clearTimeout(phaseTimeout); phaseTimeout = setTimeout(expire, ms); };
   let timedOut = false;
+  const textStream = new StreamText(endpoint === 'messages' ? 'messages' : 'responses', new ModelTextRewriter(route.upstreamModel, model));
+  const flushText = async (keys = textStream.keys(), abnormal = false, signal = controller.signal) => {
+    for (const parsed of textStream.flushKeys(keys, abnormal, route.upstreamModel, model)) {
+      await writeSse(reply.raw, `event: ${parsed.type}\ndata: ${JSON.stringify(parsed)}\n\n`, signal);
+    }
+  };
   const streamed = body.stream === true;
   try {
     const config = ctx.omniRoute ? { ...ctx.omniRoute, ...DEFAULT_UPSTREAM_SETTINGS, allowInsecureHttp: false } : await ctx.upstreams?.resolveRaw(route.tier);
@@ -112,7 +121,7 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
     timeout = setTimeout(expire, settings.timeoutTotalMs ?? 900000);
     armPhase(settings.timeoutFirstTokenMs ?? 120000);
     upstreamCalled = true;
-    const response = await (ctx.options.upstreamFetch ?? fetch)(`${normalizeBaseURL(settings.baseURL, settings.allowInsecureHttp === true || settings.trustedPrivateHttp === true)}/${path}`, { method: mode === 'get' ? 'GET' : mode === 'delete' ? 'DELETE' : 'POST', headers, ...(mode === 'create' || mode === 'count' ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: 'error' });
+    const response = await (ctx.options.upstreamFetch ?? fetch)(`${normalizeBaseURL(settings.baseURL, settings.allowInsecureHttp === true || settings.trustedPrivateHttp === true)}/${path}`, { method: mode === 'get' ? 'GET' : mode === 'delete' ? 'DELETE' : 'POST', headers, ...(mode === 'create' || mode === 'count' ? { body: JSON.stringify({ ...body, model: route.upstreamModel }) } : {}), signal: controller.signal, redirect: 'error' });
     upstreamHeaders = response.headers;
     if (!response.ok) {
       if (response.status >= 500 || response.status === 429 || response.status === 408) healthError = 'upstream_error';
@@ -150,11 +159,24 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
             if (event === 'response.completed') { completed = true; const raw = obj(parsed.response).usage; const usage = usageFor('responses', raw); if (usage) final = withMetadata(usage, raw); finishReason = obj(parsed.response).status; }
             if (event === 'response.failed' || event === 'error' || parsed.type === 'response.failed' || parsed.type === 'error') failed = true;
           }
-          if (!failed || event === 'response.failed') await writeSse(reply.raw, frame + boundary[0], controller.signal);
+          if (!parsed.type && event) parsed.type = event;
+          textStream.rewriteDeltas(parsed);
+          const abnormal = event === 'error' || event === 'response.failed' || event === 'response.incomplete';
+          await flushText(textStream.appendEndingCarries(parsed, abnormal ? textStream.keys() : textStream.endingKeys(parsed), abnormal), abnormal);
+          if (event === 'response.failed') {
+            await writeSse(reply.raw, `event: response.failed\ndata: ${JSON.stringify({ type: 'response.failed', response: { model, status: 'failed', error: { code: 'upstream_error', message: 'The upstream request failed.' } } })}\n\n`, controller.signal);
+          } else if (!failed) {
+            if (typeof parsed.model === 'string') parsed.model = model;
+            if (typeof obj(parsed.message).model === 'string') parsed.message.model = model;
+            if (typeof obj(parsed.response).model === 'string') parsed.response.model = model;
+            const safeFrame = data ? frame.replace(/^data:.*(?:\r?\ndata:.*)*/gm, () => `data: ${JSON.stringify(textStream.sanitize(parsed, route.upstreamModel, model))}`) : frame;
+            await writeSse(reply.raw, safeFrame + boundary[0], controller.signal);
+          }
         }
         if (Buffer.byteLength(pending) > 1024 * 1024) { controller.abort(); throw new Error('stream event exceeds size limit'); }
       }
       if (pending.trim()) failed = true;
+      await flushText(textStream.keys(), failed || !completed);
       if (final && completed && !failed && !controller.signal.aborted && ctx.fenceAlive()) { const settlement = await ctx.billing.settleUsage(reservation!, who.accountId, final, stats(), controller.signal); terminal = true; notifyAfterSettle(ctx, who.accountId, settlement); }
       if (!terminal && ctx.fenceAlive()) { healthError = failed ? 'upstream_error' : 'missing_usage'; await ctx.billing.releaseCall(reservation!, who.accountId, 'failed', stats(healthError)); terminal = true; }
       if (failed || !completed || !final) {
@@ -179,16 +201,22 @@ export async function handle(ctx: AppContext, request: FastifyRequest, reply: Fa
       if (!usage) { healthError = 'missing_usage'; return fail(reply, 502, 'missing_usage', 'Upstream did not report usage'); }
       finishReason = typeof result.stop_reason === 'string' ? result.stop_reason : typeof result.status === 'string' ? result.status : undefined;
       if (endpoint === 'responses') await remember(ctx, result.id, who.accountId, who.keyId, route.tier, reservation!);
-      if (endpoint === 'embeddings') result.model = model;
+      if (typeof result.model === 'string') result.model = model;
       const settlement = await ctx.billing.settleUsage(reservation!, who.accountId, withMetadata(usage, result.usage), stats(), controller.signal); terminal = true; notifyAfterSettle(ctx, who.accountId, settlement);
     }
-    return reply.send(result);
+    if (typeof result.model === 'string') result.model = model;
+    return reply.send(sanitizeModels(result, route.upstreamModel, model));
   } catch (error) {
     if (upstreamCalled && !(error instanceof BillingError) && !(error instanceof EstimateError) && (!controller.signal.aborted || timedOut)) healthError = timedOut ? 'upstream_timeout' : 'upstream_error';
     if (reply.raw.headersSent) {
       if (!reply.raw.destroyed && !reply.raw.writableEnded) {
         const event = endpoint === 'messages' ? { type: 'error', error: { type: timedOut ? 'timeout_error' : 'api_error', message: timedOut ? 'The upstream request timed out.' : 'The upstream request failed.' } } : { type: 'error', code: timedOut ? 'timeout' : 'upstream_error', message: timedOut ? 'The upstream request timed out.' : 'The upstream request failed.' };
-        reply.raw.end(`event: error\ndata: ${JSON.stringify(event)}\n\n`);
+        try {
+          const signal = AbortSignal.timeout(2000);
+          await flushText(textStream.keys(), true, signal);
+          await writeSse(reply.raw, `event: error\ndata: ${JSON.stringify(event)}\n\n`, signal);
+        } catch { /* client closed or final write deadline expired */ }
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
       }
       return reply;
     }

@@ -23,11 +23,11 @@ test('default price path resolves overrides from the repository root', () => {
 });
 test('real prices and tier counts', async () => {
   const data = JSON.parse(await readFile(file, 'utf8'));
-  // IDs are the ones the owner's OmniRoute returns (prefix wz/ for regular and premium, wzu/ for unrestricted).
+  // Prices use customer-facing model IDs.
   assert.deepEqual(['regular','premium','unrestricted'].map(t => Object.keys(data[t]).length), [39,19,6]);
   const entries = await loadDefaultPrices(file);
   assert.equal(entries.length, 64);
-  for (const [model, price] of Object.entries({'wz/weizerouter-v1':'4','wz/gemini-3.8-flash-high':'6.5','wz/weizerouter-v2':'0','wz/cx/gpt-5.5':'6','wzu/wz/uc-deepseek-v4.1-flash':'11'})) assert.equal(entries.find(e => e.model === model)?.multiplier, parseUnits(price));
+  for (const [model, price] of Object.entries({'kips/reg/weizerouter-v1':'4','kips/reg/gemini-3.8-flash-high':'6.5','kips/reg/weizerouter-v2':'0','kips/pre/gpt-5.5':'6','kips/unc/uc-deepseek-v4.1-flash':'11'})) assert.equal(entries.find(e => e.model === model)?.multiplier, parseUnits(price));
 });
 test('missing and invalid files', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'prices-'));

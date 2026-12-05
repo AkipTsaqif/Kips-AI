@@ -10,6 +10,7 @@ import { createAdmissionLimiter, type GatewayLimits } from './gateway/limits.js'
 import { createOmniRouteAdapter, type OmniRouteAdapter, type OmniRouteConfig } from './gateway/omniroute.js';
 import { TIERS, createUpstreamStore, type Tier, type UpstreamStore } from './gateway/upstream.js';
 import { createUpstreamClient } from './gateway/upstream-client.js';
+import { publicModelName } from './gateway/model-names.js';
 
 export type CompletionRequest = {
   model: string;
@@ -48,7 +49,7 @@ export type CreateAppOptions = {
 
 // Which upstream serves a customer request: a fixed env OmniRoute model, the
 // owner-configured tier, or the deterministic fixture.
-export type ModelRoute = { tier: Tier; adapter?: OmniRouteAdapter; upstreamClient?: ReturnType<typeof createUpstreamClient>; inputBound: bigint; outputBound: bigint; defaultOutputHold?: number; timeoutFirstTokenMs?: number; timeoutIdleMs?: number; timeoutTotalMs?: number; trustedPrivateHttp?: boolean };
+export type ModelRoute = { tier: Tier; upstreamModel: string; adapter?: OmniRouteAdapter; upstreamClient?: ReturnType<typeof createUpstreamClient>; inputBound: bigint; outputBound: bigint; defaultOutputHold?: number; timeoutFirstTokenMs?: number; timeoutIdleMs?: number; timeoutTotalMs?: number; trustedPrivateHttp?: boolean };
 
 export type AppContext = {
   options: CreateAppOptions;
@@ -98,19 +99,20 @@ export function createAppContext(options: CreateAppOptions): AppContext {
   async function modelRoute(): Promise<Map<string, ModelRoute>> {
     const routes = new Map<string, ModelRoute>();
     if (omniRoute) {
-      routes.set(omniRoute.model, { tier: 'regular', adapter: omniAdapter, upstreamClient: createUpstreamClient({ ...omniRoute, fetchImpl: options.upstreamFetch }), inputBound, outputBound });
+      routes.set(omniRoute.model, { tier: 'regular', upstreamModel: omniRoute.model, adapter: omniAdapter, upstreamClient: createUpstreamClient({ ...omniRoute, fetchImpl: options.upstreamFetch }), inputBound, outputBound });
       return routes;
     }
     const connected = await Promise.all(TIERS.map(async tier => ({ tier, connection: upstreams ? await upstreams.resolve(tier) : null })));
     const duplicates = new Set<string>();
     for (const { tier, connection } of connected) {
       if (!connection) continue;
-      for (const model of connection.models) {
+      for (const upstreamModel of connection.models) {
+        const model = publicModelName(tier, upstreamModel);
         if (routes.has(model) || duplicates.has(model)) { routes.delete(model); duplicates.add(model); continue; }
-        routes.set(model, { tier, adapter: connection.adapter, upstreamClient: connection.upstreamClient, inputBound: BigInt(connection.inputBound), outputBound: BigInt(connection.outputBound), defaultOutputHold: connection.defaultOutputHold, timeoutFirstTokenMs: connection.timeoutFirstTokenMs, timeoutIdleMs: connection.timeoutIdleMs, timeoutTotalMs: connection.timeoutTotalMs, trustedPrivateHttp: connection.trustedPrivateHttp });
+        routes.set(model, { tier, upstreamModel, adapter: connection.adapter, upstreamClient: connection.upstreamClient, inputBound: BigInt(connection.inputBound), outputBound: BigInt(connection.outputBound), defaultOutputHold: connection.defaultOutputHold, timeoutFirstTokenMs: connection.timeoutFirstTokenMs, timeoutIdleMs: connection.timeoutIdleMs, timeoutTotalMs: connection.timeoutTotalMs, trustedPrivateHttp: connection.trustedPrivateHttp });
       }
     }
-    if (!connected.some(item => item.connection)) for (const model of fixtureModelIds) routes.set(model, { tier: 'regular', inputBound, outputBound });
+    if (!connected.some(item => item.connection)) for (const model of fixtureModelIds) routes.set(model, { tier: 'regular', upstreamModel: model, inputBound, outputBound });
     return routes;
   }
 

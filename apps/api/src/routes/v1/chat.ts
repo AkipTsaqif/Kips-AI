@@ -6,6 +6,8 @@ import { notifyAfterSettle } from '../../gateway/settle-alerts.js';
 import { attributionId, GatewayError, sendGatewayError, type RequestStats, type UsageReport } from '../../gateway/contracts.js';
 import { estimateChatHold, EstimateError } from '../../gateway/estimate.js';
 import { createModelHealth } from '../../gateway/health.js';
+import { ModelTextRewriter, sanitizeModels } from '../../gateway/model-names.js';
+import { StreamText } from '../../gateway/stream-text.js';
 import { completionSchema } from '../../gateway/schema/chat.js';
 import { parseSse, writeSse } from '../../gateway/sse.js';
 import { UpstreamClientError, type UpstreamHeaders, type UpstreamResponse } from '../../gateway/upstream-client.js';
@@ -121,7 +123,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     if (disconnected || controller.signal.aborted || !ctx.fenceAlive()) throw new Error('interrupted');
     const secret = ctx.options.upstreamSecret;
     const attribution = secret ? attributionId(accountId, secret) : undefined;
-    const body: Record<string, unknown> = { ...request.body };
+    const body: Record<string, unknown> = { ...request.body, model: route.upstreamModel };
     delete body.user;
     if (attribution) body.user = attribution;
     for (const key of ['max_tokens', 'max_completion_tokens']) if (typeof body[key] === 'number') body[key] = Math.min(body[key] as number, Number(route.outputBound));
@@ -148,13 +150,17 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
       const settlement = await ctx.billing.settleUsage(reservationId, accountId, final, stats(), controller.signal);
       terminal = true;
       notifyAfterSettle(ctx, accountId, settlement);
-      return { ...result, id, model };
+      return { ...(sanitizeModels(result, route.upstreamModel, model) as Record<string, unknown>), id, model };
     }
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'x-accel-buffering': 'no', 'x-generation-id': id });
-    const send = (chunk: unknown) => writeSse(reply.raw, `data: ${JSON.stringify(chunk)}\n\n`, controller.signal);
+    const send = (chunk: unknown, signal = controller.signal) => writeSse(reply.raw, `data: ${JSON.stringify(chunk)}\n\n`, signal);
     let final: UsageReport | undefined;
     let errorSent = false;
+    const textStream = new StreamText('chat', new ModelTextRewriter(route.upstreamModel, model));
+    const flushText = async (keys = textStream.keys(), abnormal = false, signal = controller.signal) => {
+      for (const chunk of textStream.flushKeys(keys, abnormal, route.upstreamModel, model)) await send({ ...chunk, id, model, object: 'chat.completion.chunk' }, signal);
+    };
     try {
       if (upstream) {
         for await (const event of parseSse(upstream.bytes())) {
@@ -162,6 +168,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
           const chunk = record(JSON.parse(event.data));
           if (!chunk) throw new Error('Invalid SSE chunk');
           if (chunk.error) {
+            await flushText(textStream.keys(), true);
             const safeError = { message: 'The model provider could not process the request.', type: 'upstream_error', code: 'upstream_error' };
             await send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: safeError });
             errorSent = true;
@@ -176,6 +183,10 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
             const delta = record(choice?.delta);
             if (ttft === undefined && delta && (delta.content || delta.tool_calls || delta.reasoning || delta.reasoning_content || delta.function_call)) ttft = Date.now() - started;
           }
+          textStream.rewriteDeltas(chunk);
+          // A terminal chunk may carry its own text: release held carries into that text (keeps
+          // order), and send separate deltas only for ending keys without a field in this chunk.
+          await flushText(textStream.appendEndingCarries(chunk, textStream.endingKeys(chunk)));
           if (!chunk.choices.length && (!parsed || !stream_options?.include_usage)) continue;
           // Some upstreams put usage on the final chunk that still carries choices (OpenRouter
           // style) instead of a separate choices:[] chunk. Show usage only if the client asked
@@ -183,7 +194,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
           // (OpenAI behavior) when include_usage is set.
           const { usage: upstreamUsage, ...rest } = chunk;
           const usageField = stream_options?.include_usage ? { usage: parsed ? upstreamUsage : null } : {};
-          await send({ ...rest, id, model, ...usageField });
+          await send({ ...textStream.sanitize(rest, route.upstreamModel, model), id, model, ...usageField });
         }
       } else {
         let first = true, output = '';
@@ -201,6 +212,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
         await send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...(stream_options?.include_usage ? { usage: null } : {}) });
         if (stream_options?.include_usage && final) await send({ id, model, created: 0, object: 'chat.completion.chunk', choices: [], usage: raw });
       }
+      await flushText(textStream.keys(), !final || !finishReason || disconnected || controller.signal.aborted);
       if (disconnected || controller.signal.aborted) throw new Error('interrupted');
       if (!final) throw new GatewayError(502, 'upstream_error', 'Upstream response did not report usage.', 'missing_usage');
       if (!finishReason) throw new GatewayError(502, 'upstream_error', 'Upstream response did not finish.', 'upstream_error');
@@ -210,7 +222,13 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     } catch (error) {
       healthError = disconnected ? undefined : asGatewayError(error).code ?? 'upstream_error';
       await release(asGatewayError(error).code ?? 'upstream_error');
-      if (!disconnected && !errorSent) { const mapped = asGatewayError(error); await send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }); }
+      if (!disconnected && !reply.raw.destroyed && !reply.raw.writableEnded) {
+        try {
+          const signal = AbortSignal.timeout(2000);
+          await flushText(textStream.keys(), true, signal);
+          if (!errorSent) { const mapped = asGatewayError(error); await send({ id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: mapped.message, type: mapped.type, code: mapped.code } }, signal); }
+        } catch { /* client closed or final write deadline expired */ }
+      }
     } finally {
       if (!disconnected && !reply.raw.destroyed) reply.raw.end('data: [DONE]\n\n');
     }

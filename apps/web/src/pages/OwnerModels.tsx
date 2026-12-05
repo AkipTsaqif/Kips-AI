@@ -177,7 +177,8 @@ function TierCard({ tier, boundary, connection, prices, duplicates, readiness, o
     run('Connecting to OmniRoute and loading models…', () => api.saveUpstream(tier, input), next => `Saved. OmniRoute returned ${next?.models.length ?? 0} model${next?.models.length === 1 ? '' : 's'}.`);
   }
 
-  const models = connection?.models ?? [];
+  const upstreamNames = connection?.modelNames ?? (connection?.models ?? []).map(upstreamId => ({ upstreamId, publicName: `kips/${{ regular: 'reg', premium: 'pre', unrestricted: 'unc' }[tier]}/${upstreamId.split('/').pop()}` }));
+  const models = upstreamNames.map(item => item.publicName);
   const unpriced = models.filter(model => !duplicates.has(model) && !prices.has(model));
   const modelCapabilities = connection?.capabilities ?? {};
   const capabilityBadges = (capabilities: ModelCapabilities | undefined) => {
@@ -261,21 +262,21 @@ function TierCard({ tier, boundary, connection, prices, duplicates, readiness, o
         : <>
           {unpriced.length > 0 && <Notice variant="warning">{unpriced.length} model{unpriced.length === 1 ? ' has' : 's have'} no price, so customers cannot call {unpriced.length === 1 ? 'it' : 'them'} yet. Set a multiplier on <a className="underline" href="/owner/pricing">Owner pricing</a>.</Notice>}
           <ul className="divide-y rounded-lg border" aria-label={`${label} tier models`}>
-            {models.map(model => {
+            {upstreamNames.map(({ publicName: model, upstreamId }) => {
               const price = prices.get(model);
               const readinessItem = readiness.get(`${tier}:${model}`) ?? readiness.get(model);
               const blockers = readinessItem?.blockers ?? (duplicates.has(model) ? ['Duplicate model'] : !price ? ['No price'] : []);
-              return <li key={model} className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-3 py-3 text-sm" data-testid={`model-${model}`}>
+              return <li key={upstreamId} className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-3 py-3 text-sm" data-testid={`model-${model}`}>
                 <div className="min-w-0 space-y-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2"><code className="min-w-0 break-all">{model}</code>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2"><code className="min-w-0 break-all">{model}</code><span className="text-muted-foreground">Upstream: <code>{upstreamId}</code></span>
                     {readinessItem?.ready ? <Badge variant="green">Ready for customers</Badge> : duplicates.has(model) ? <Badge variant="red">Not offered</Badge> : price ? <Badge variant="green">× {price.multiplier}</Badge> : <Badge variant="amber">No price</Badge>}
                   </div>
-                  <div className="flex flex-wrap gap-1">{capabilityBadges(readinessItem?.capabilities ?? modelCapabilities[model])}</div>
+                  <div className="flex flex-wrap gap-1">{capabilityBadges(readinessItem?.capabilities ?? modelCapabilities[upstreamId])}</div>
                   <OverheadEditor boundary={boundary} model={model} value={overhead.get(model)} onChanged={onOverheadChanged} />
                   {blockers.length > 0 && <ul className="list-disc pl-5 text-xs text-amber-800 dark:text-amber-200">{blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>}
                   {readinessItem?.degraded && <div className="flex flex-wrap items-center gap-2 text-xs"><Badge variant="red">Degraded: {readinessItem.degraded.failures} failures</Badge><Button type="button" size="sm" variant="ghost" onClick={() => onHealthCleared(model)}>Mark healthy</Button></div>}
                 </div>
-                <ModelTestButton boundary={boundary} model={model} disabled={duplicates.has(model)} capabilities={readinessItem?.capabilities ?? modelCapabilities[model]} onTested={onTested} />
+                <ModelTestButton boundary={boundary} model={model} disabled={duplicates.has(model)} capabilities={readinessItem?.capabilities ?? modelCapabilities[upstreamId]} onTested={onTested} />
               </li>;
             })}
           </ul>
@@ -359,13 +360,16 @@ export function OwnerModels({ boundary, checking, error }: VerifiedPortal) {
       {loading && !overview && <p role="status">Loading connections…</p>}
       {overview && !overview.available && <Notice variant="warning">Key storage is not configured on this server. Set <code>KIPS_UPSTREAM_SECRET</code> (32+ characters) and restart.</Notice>}
       {overview?.envOverride && <Notice variant="warning">The server was started with a fixed OmniRoute model from environment variables. Customers use that model, not the tier connections below, until it is restarted without <code>KIPS_LOCAL_MODEL_MODE=omniroute</code>.</Notice>}
-      {overview?.duplicates?.length ? <Notice variant="warning">Listed by more than one tier — not offered: {overview.duplicates.join(', ')}</Notice> : null}
+      {overview?.duplicates?.length ? <Notice variant="warning">Same public name for more than one upstream model — not offered: {overview.duplicates.join(', ')}</Notice> : null}
       {overview?.available && (['regular', 'premium', 'unrestricted'] as const).map(tier => <TierCard key={tier} tier={tier} boundary={boundary} connection={overview.tiers.find(item => item.tier === tier)?.connection ?? null} prices={prices} duplicates={new Set(overview.duplicates ?? [])} readiness={readiness} overhead={overhead} onOverheadChanged={() => { void loadOverhead(); }} onTested={() => { void loadTests(); void loadReadiness(); void loadOverhead(); }} onHealthCleared={model => { void clearHealth(model); }}
         onChanged={next => { setOverview(current => {
           if (!current) return current;
           const tiers = current.tiers.map(item => item.tier === tier ? { ...item, connection: next } : item);
-          const seen = new Set<string>(); const duplicates = new Set<string>();
-          for (const item of tiers) for (const model of item.connection?.models ?? []) { if (seen.has(model)) duplicates.add(model); else seen.add(model); }
+          const duplicates = new Set<string>();
+          for (const item of tiers) {
+            const seen = new Set<string>();
+            for (const upstreamId of item.connection?.models ?? []) { const model = `kips/${{ regular: 'reg', premium: 'pre', unrestricted: 'unc' }[item.tier]}/${upstreamId.split('/').pop()}`; if (seen.has(model)) duplicates.add(model); else seen.add(model); }
+          }
           return { ...current, tiers, duplicates: [...duplicates].sort() };
         }); void loadPrices(); }} />)}
       {overview?.available && <TestLog items={tests} />}
