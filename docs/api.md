@@ -10,9 +10,9 @@ The model name selects the tier balance for the call. Kips does not show provide
 
 ## Models page
 
-Open **Models** in the sidebar to search and filter by tier and status. It shows each model's multiplier and estimated extra input. Status is Available, Degraded (recent upstream failures), or Unavailable (no price yet).
+Open **Models** in the sidebar to search and filter by tier and status. It shows each model's multiplier and, when one has been measured, its estimated extra input. Status is Available (has a price and no recent upstream failures; this is not a live check), Degraded (recent upstream failures), or Unavailable (no price yet).
 
-Select ▶ to run a tiny paid test. It sends a short fixed prompt and allows at most 16 output tokens. Like a Playground call, it charges the tier balance and appears in history. You can test each model once every 10 seconds.
+Select ▶ to run a tiny paid test. It sends a short fixed prompt and allows at most 16 output tokens. Like a Playground call, it charges the tier balance and appears in history. You can test each model once every 10 seconds. If a test is rejected before it reaches the provider (for example, not enough tokens), you can retry immediately.
 
 ## Hidden input tokens
 
