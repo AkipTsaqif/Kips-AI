@@ -19,7 +19,7 @@ export function Models({ boundary }: VerifiedPortal) {
     let active = true;
     void api.models().then(data => { if (active && boundary.isCurrent()) setItems(data.items); }).catch(() => { if (active && boundary.isCurrent()) setError('Could not load models.'); });
     return () => { active = false; };
-  }, [boundary]);
+  }, []);
   function test(model: CustomerModel) {
     void action.run(async () => {
       try {
