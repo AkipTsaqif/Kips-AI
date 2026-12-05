@@ -99,7 +99,7 @@ export function createBillingStore(db: Pool, generation?: () => string | undefin
       try { hold = tokenCharge(call.holdInput, call.holdOutput, multiplier); }
       catch { throw new BillingError('Model price is not representable', 'charge_overflow'); }
       // A negative tier (usage above an earlier hold) blocks new calls until a top-up.
-      if (available <= 0n) throw new BillingError('Insufficient balance', available < 0n ? 'negative_balance' : 'insufficient_balance', { tier: call.tier, balance: available.toString() });
+      if (available < 0n || (available === 0n && hold !== 0n)) throw new BillingError('Insufficient balance', available < 0n ? 'negative_balance' : 'insufficient_balance', { tier: call.tier, balance: available.toString() });
       if (hold > available) throw new BillingError('Insufficient balance', 'insufficient_balance', { tier: call.tier, required: hold.toString(), balance: available.toString() });
       if (call.apiKeyId) {
         // Serialize cap checks per key so concurrent calls cannot both pass.

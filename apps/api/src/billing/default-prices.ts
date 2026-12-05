@@ -1,8 +1,15 @@
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import { parseUnits } from './fixed.js';
 
 export type DefaultPrice = { model: string; multiplier: bigint };
+
+export function defaultPricesPath(env: NodeJS.ProcessEnv = process.env): string {
+  const root = fileURLToPath(new URL('../../../../', import.meta.url));
+  return resolve(root, env.KIPS_DEFAULT_PRICES_FILE || 'config/default-prices.json');
+}
 
 export async function loadDefaultPrices(path: string | URL): Promise<DefaultPrice[]> {
   let text: string;
@@ -23,7 +30,7 @@ export async function loadDefaultPrices(path: string | URL): Promise<DefaultPric
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail(tier);
     for (const [model, multiplier] of Object.entries(value)) {
       if (!model.trim() || model.length > 300 || seen.has(model)) fail(`${tier}.${model}`);
-      if (typeof multiplier !== 'string') fail(`${tier}.${model}`);
+      if (typeof multiplier !== 'string' || multiplier !== multiplier.trim()) fail(`${tier}.${model}`);
       let units: bigint;
       try { units = parseUnits(multiplier as string); } catch { return fail(`${tier}.${model}`); }
       seen.add(model);

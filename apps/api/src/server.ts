@@ -2,7 +2,7 @@ import { createSumoPodGateway } from './payments/sumopod.js';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { applyDefaultPrices, loadDefaultPrices } from './billing/default-prices.js';
+import { applyDefaultPrices, defaultPricesPath, loadDefaultPrices } from './billing/default-prices.js';
 import { createApp } from './app.js';
 import { createAuth } from './auth/auth.js';
 import { createLogMailer, createSmtpMailer, type TemplateMailer } from './auth/mail.js';
@@ -135,8 +135,7 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
   };
 
   try {
-    const root = fileURLToPath(new URL('../../../', import.meta.url));
-    const prices = await loadDefaultPrices(resolve(root, process.env.KIPS_DEFAULT_PRICES_FILE || 'config/default-prices.json'));
+    const prices = await loadDefaultPrices(defaultPricesPath());
     await runMigrations(database);
     ownerId = await findOwner();
 

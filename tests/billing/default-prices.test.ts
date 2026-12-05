@@ -2,9 +2,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { loadDefaultPrices, applyDefaultPrices } from '../../apps/api/src/billing/default-prices.js';
+import { loadDefaultPrices, applyDefaultPrices, defaultPricesPath } from '../../apps/api/src/billing/default-prices.js';
 import { parseUnits } from '../../apps/api/src/billing/fixed.js';
 
 const db = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
@@ -15,6 +15,12 @@ before(async () => {
 });
 after(async () => { await db.end(); });
 
+test('default price path resolves overrides from the repository root', () => {
+  assert.equal(defaultPricesPath({}), resolve('config/default-prices.json'));
+  assert.equal(defaultPricesPath({ KIPS_DEFAULT_PRICES_FILE: 'custom/prices.json' }), resolve('custom/prices.json'));
+  const absolute = resolve(tmpdir(), 'prices.json');
+  assert.equal(defaultPricesPath({ KIPS_DEFAULT_PRICES_FILE: absolute }), absolute);
+});
 test('real prices and tier counts', async () => {
   const data = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(['regular','premium','unrestricted'].map(t => Object.keys(data[t]).length), [39,25,6]);
@@ -27,6 +33,8 @@ test('missing and invalid files', async () => {
   try {
     const path = join(dir, 'prices.json');
     assert.deepEqual(await loadDefaultPrices(path), []);
+    await writeFile(path, JSON.stringify({regular:{m:' 4'}}));
+    await assert.rejects(loadDefaultPrices(path), /prices\.json.*regular\.m/);
     for (const value of ['{', JSON.stringify({regular:{m:'x4'}}), JSON.stringify({regular:{m:'-1'}}), JSON.stringify({other:{}}), JSON.stringify({regular:{m:'1'},premium:{m:'2'}}), JSON.stringify({regular:{'':'1'}}), JSON.stringify({regular:{m:4}})]) {
       await writeFile(path, value);
       await assert.rejects(loadDefaultPrices(path), /prices\.json/);
