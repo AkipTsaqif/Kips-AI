@@ -57,19 +57,19 @@ test('settlement and release restore their reservation tier', async () => {
 });
 test('zero-hold calls settle or release at zero balance but negative balances remain blocked', async () => {
   await store.setPrice('free-model', 0n, 'owner');
-  const free = { ...request, accountId: 'new', model: 'free-model', tier: 'regular' as const };
-  const held = await store.reserve({ ...free, id: 'free-settle' });
+  const free = { ...request, accountId: 'new', model: 'free-model', tier: 'regular' as const, endpoint: 'chat' as const, source: 'api' as const, holdInput: 2n, holdOutput: 1n };
+  const held = await store.reserveCall({ ...free, id: 'free-settle' });
   assert.equal(held.hold, 0n);
-  const settled = await store.settle('free-settle', 'new', 1n, 0n);
+  const settled = await store.settleUsage('free-settle', 'new', { promptTokens: 1, completionTokens: 0 });
   assert.equal(settled.charge, 0n);
   assert.deepEqual(await balances('new'), expected('0'));
   assert.equal((await db.query("SELECT amount FROM billing_ledger WHERE reservation_id='free-settle'")).rows[0].amount, '0');
-  await store.reserve({ ...free, id: 'free-release' });
-  await store.release('free-release', 'new');
+  await store.reserveCall({ ...free, id: 'free-release' });
+  await store.releaseCall('free-release', 'new');
   assert.deepEqual(await balances('new'), expected('0'));
-  await assert.rejects(store.reserve({ ...free, model: 'model', id: 'priced-zero' }), (e: any) => e.code === 'insufficient_balance');
+  await assert.rejects(store.reserveCall({ ...free, model: 'model', id: 'priced-zero' }), (e: any) => e.code === 'insufficient_balance');
   await db.query("UPDATE customer_tier_balance SET credits=-1 WHERE user_id='new' AND tier='regular'");
-  await assert.rejects(store.reserve({ ...free, id: 'free-negative' }), (e: any) => e.code === 'negative_balance');
+  await assert.rejects(store.reserveCall({ ...free, id: 'free-negative' }), (e: any) => e.code === 'negative_balance');
 });
 test('reservation and order tiers are immutable', async () => {
   await store.reserve({ ...request, id:'immutable', tier:'premium' });
