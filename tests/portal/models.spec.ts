@@ -45,6 +45,51 @@ test('models filters, badges, testing and mobile layout', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('loading, empty results, overhead and generic failure', async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: session });
+    if (path === '/api/models') { await pending; return route.fulfill({ json: { items: [{ ...items[0], inputOverheadTokens: 12, streamInputOverheadTokens: 3 }, items[1]] } }); }
+    if (path === '/api/models/test') return route.fulfill({ status: 500, json: { error: { message: 'failure' } } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/models');
+  await expect(page.getByText('Loading models...')).toBeVisible();
+  release();
+  await expect(page.getByText('Estimated extra input: 12 tokens per call;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Estimated extra input:', { exact: false })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Test kips/reg/alpha' }).click();
+  await expect(page.getByText('Failed to test this model.')).toBeVisible();
+  await page.getByLabel('Search models').fill('no such model');
+  await expect(page.getByText('No models match your search.')).toBeVisible();
+});
+
+test('discards a pending test after account switch', async ({ page }) => {
+  let account = 'a', secondModels = 0;
+  let release!: () => void, started!: () => void, finished!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const requestStarted = new Promise<void>(resolve => { started = resolve; });
+  const requestFinished = new Promise<void>(resolve => { finished = resolve; });
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/get-session') return route.fulfill({ json: { user: { id: account, email: `${account}@test` }, session: { expiresAt: '2099-01-01T00:00:00Z' } } });
+    if (path === '/api/models') { if (account === 'b') secondModels++; return route.fulfill({ json: { items } }); }
+    if (path === '/api/models/test') { started(); await pending; await route.fulfill({ json: { ok: true, latencyMs: 1234, inputTokens: 7, outputTokens: 3, charged: '20', reply: 'OK' } }).catch(() => {}); finished(); return; }
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/models');
+  await page.getByRole('button', { name: 'Test kips/reg/alpha' }).click();
+  await requestStarted;
+  account = 'b';
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => secondModels).toBeGreaterThan(0);
+  await expect(page.getByRole('button', { name: 'Test kips/reg/alpha' })).toBeVisible();
+  release(); await requestFinished;
+  await expect(page.getByText('Works · 1.23 s · 7 in / 3 out · 20 tokens charged')).toHaveCount(0);
+});
+
 test('Models sidebar link uses client-side navigation', async ({ page }) => {
   let documents = 0;
   page.on('request', r => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) documents++; });
