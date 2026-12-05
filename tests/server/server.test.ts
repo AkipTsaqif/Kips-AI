@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdir } from 'node:fs/promises';
+import { readdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import pg from 'pg';
 import { test } from 'node:test';
 import { loadConfig } from '../../apps/api/src/config.js';
@@ -26,6 +28,23 @@ const config = loadConfig({
   KIPS_TOPUP_PRESETS: '20000',
 });
 
+test('invalid default prices stop startup with the file and entry in the error', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kips-prices-'));
+  const path = join(dir, 'bad.json');
+  const previous = process.env.KIPS_DEFAULT_PRICES_FILE;
+  const database = new pg.Pool({ connectionString: databaseURL });
+  try {
+    await writeFile(path, JSON.stringify({ regular: { bad: 'x4' } }));
+    process.env.KIPS_DEFAULT_PRICES_FILE = path;
+    await assert.rejects(startServer(config, { database }), (error: Error) => error.message.includes(path) && error.message.includes('regular.bad'));
+  } finally {
+    if (previous === undefined) delete process.env.KIPS_DEFAULT_PRICES_FILE;
+    else process.env.KIPS_DEFAULT_PRICES_FILE = previous;
+    await database.end();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('production server serves the portal, gates Google and resolves the owner lazily', { timeout: 30_000 }, async () => {
   const database = new pg.Pool({ connectionString: databaseURL, max: 20 });
   const messages: { to: string; subject: string; url: string }[] = [];
@@ -37,6 +56,7 @@ test('production server serves the portal, gates Google and resolves the owner l
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
     server = await startServer(config, { database, mailer });
+    assert.equal(Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count), 0);
     const root = server.address;
     const jsonHeaders = { 'content-type': 'application/json', origin };
     const post = (path: string, body: object, cookie = '') => fetch(root + path, {
@@ -113,6 +133,7 @@ test('production server serves the portal, gates Google and resolves the owner l
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(account?.isOwner, true);
+    assert.equal(Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count), 70);
     assert.equal((await get('/api/owner/alerts', ownerCookie)).status, 200);
     assert.equal((await get('/api/owner/alerts', customerCookie)).status, 403);
     assert.equal((await get('/api/owner/alerts')).status, 401);
@@ -128,7 +149,9 @@ test('production server serves the portal, gates Google and resolves the owner l
     assert.deepEqual(await order.json(), { error: 'payments_unavailable' });
 
     await server.close();
+    await database.query('DELETE FROM billing_price');
     server = await startServer(config, { database, mailer });
+    assert.equal(Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count), 70);
     assert.equal((await fetch(server.address + '/healthz')).status, 200);
   } finally {
     await server?.close();
