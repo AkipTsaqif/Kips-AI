@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { test } from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { loadConfig } from '../../apps/api/src/config.js';
 import { startServer } from '../../apps/api/src/server.js';
 
@@ -26,6 +29,11 @@ const config = loadConfig({
   KIPS_TOPUP_MIN_IDR: '10000',
   KIPS_TOPUP_MAX_IDR: '5000000',
   KIPS_TOPUP_PRESETS: '20000',
+});
+
+test('seed configuration requires URL without exposing the key', () => {
+  const key = randomUUID();
+  assert.throws(() => loadConfig({ KIPS_PUBLIC_URL: origin, KIPS_ALLOW_HTTP_ORIGIN: '1', DATABASE_URL: databaseURL, KIPS_AUTH_SECRET: 'a'.repeat(32), KIPS_UPSTREAM_SECRET: 'b'.repeat(32), KIPS_OWNER_EMAIL: 'owner@example.test', KIPS_SEED_UPSTREAM_REGULAR_KEY: key }), e => e instanceof Error && e.message.includes('KIPS_SEED_UPSTREAM_URL') && !e.message.includes(key));
 });
 
 test('invalid default prices stop startup with the file and entry in the error', async () => {
@@ -157,16 +165,27 @@ test('production server serves the portal, gates Google and resolves the owner l
     await server.close();
     const dir = await mkdtemp(join(tmpdir(), 'kips-existing-owner-'));
     const previous = process.env.KIPS_DEFAULT_PRICES_FILE;
+    const key = randomUUID();
+    const fake = createServer((req, res) => {
+      if (req.headers.authorization !== `Bearer ${key}`) { res.writeHead(401).end(); return; }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'startup-seeded' }] }));
+    });
+    fake.listen({ host: '127.0.0.1', port: 0 });
+    await once(fake, 'listening');
+    const fakeAddress = fake.address();
+    if (!fakeAddress || typeof fakeAddress === 'string') throw new Error('No fake address');
     try {
       const path = join(dir, 'prices.json');
       await writeFile(path, JSON.stringify({ regular: { 'startup-only-model': '1' } }));
       process.env.KIPS_DEFAULT_PRICES_FILE = path;
-      server = await startServer(config, { database, mailer });
+      server = await startServer({ ...config, seedUpstream: { baseURL: `http://127.0.0.1:${fakeAddress.port}`, keys: { regular: key, premium: randomUUID(), unrestricted: undefined } } }, { database, mailer });
+      assert.deepEqual((await database.query('SELECT models FROM upstream_tier WHERE tier=$1', ['regular'])).rows[0].models, ['startup-seeded']);
       assert.equal(Number((await database.query("SELECT count(*) AS count FROM billing_price WHERE model='startup-only-model'")).rows[0].count), 1);
     } finally {
       if (previous === undefined) delete process.env.KIPS_DEFAULT_PRICES_FILE;
       else process.env.KIPS_DEFAULT_PRICES_FILE = previous;
       await rm(dir, { recursive: true, force: true });
+      await new Promise<void>((resolve, reject) => fake.close(error => error ? reject(error) : resolve()));
     }
     assert.equal((await fetch(server.address + '/healthz')).status, 200);
   } finally {

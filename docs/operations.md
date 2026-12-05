@@ -2,6 +2,10 @@
 
 This runbook deploys Kips AI on a Linux VPS next to OmniRoute. Nginx handles HTTPS. Kips listens on loopback. PostgreSQL has no public port.
 
+## Optional upstream seeding
+
+Set `KIPS_SEED_UPSTREAM_URL` and any of `KIPS_SEED_UPSTREAM_REGULAR_KEY`, `KIPS_SEED_UPSTREAM_PREMIUM_KEY`, and `KIPS_SEED_UPSTREAM_UNRESTRICTED_KEY` in the deployment environment. A URL is required when a key is set. Once the verified owner is available, the server validates each key and seeds only tiers without a connection. Existing owner settings are never replaced. Failed tiers log a code and do not prevent startup. Keep keys secret.
+
 ## 1. Buy the domain and set DNS
 
 1. Buy a domain.

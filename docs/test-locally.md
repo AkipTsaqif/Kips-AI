@@ -11,6 +11,19 @@ From `D:\Projects\kips-ai`, run `npm run local`. A fresh checkout needs Node 24+
 
 Run `KIPS_LOCAL_DEMO_REVIEW=1 npm run local` in Git Bash. Sign in as `owner@local.invalid` and open `/owner/payments`. Under **Needs review**, credit the late item and dismiss the mismatch with a note. Check **Resolved**. In another browser window, sign in as `customer@local.invalid` and check the balance. These items are synthetic, and the local database is disposable.
 
+## Seed local tier connections
+
+Optionally create `keys.txt` at the repository root. It is gitignored; never commit keys. Use one line per tier, for example:
+
+```text
+# Omit tiers you do not want to seed
+regular: your-regular-key
+premium: your-premium-key
+unrestricted: your-unrestricted-key
+```
+
+Set `KIPS_LOCAL_KEYS_FILE` to use another file and `KIPS_LOCAL_UPSTREAM_URL` to use another upstream URL. Missing files keep fixture mode. The launcher validates keys and skips already connected tiers. To re-seed a tier, disconnect it in Owner models and restart. Seeding does not run in `KIPS_LOCAL_MODEL_MODE=omniroute` mode.
+
 ## Connect your OmniRoute (Owner models page)
 
 This is the recommended way to test real models. Your OmniRoute decides which models a key may use, so each Kips tier gets its own OmniRoute key. Customers can buy and use each tier.
