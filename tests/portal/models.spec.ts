@@ -86,7 +86,10 @@ test('discards a pending test after account switch', async ({ page }) => {
   await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(1050); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => secondModels).toBeGreaterThan(0);
   await expect(page.getByRole('button', { name: 'Test kips/reg/alpha' })).toBeVisible();
-  release(); await requestFinished;
+  const staleResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/test');
+  release(); await requestFinished; await (await staleResponse).finished();
+  // Let the page read the body and run React updates before checking that nothing appeared.
+  await page.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 250)));
   await expect(page.getByText('Works · 1.23 s · 7 in / 3 out · 20 tokens charged')).toHaveCount(0);
 });
 
