@@ -76,7 +76,7 @@ function asGatewayError(error: unknown) {
   return new GatewayError(502, 'upstream_error', 'The model provider could not process the request.', 'upstream_error');
 }
 
-export async function complete(request: FastifyRequest<{ Body: CompletionRequest }>, reply: FastifyReply, accountId: string, source: 'api' | 'playground', ctx: AppContext, apiKeyId?: string) {
+export async function complete(request: FastifyRequest<{ Body: CompletionRequest }>, reply: FastifyReply, accountId: string, source: 'api' | 'playground', ctx: AppContext, apiKeyId?: string, onUpstreamCall?: () => void) {
   const { model, stream, stream_options } = request.body;
   const route = (await ctx.modelRoute()).get(model);
   if (!route) return sendGatewayError(reply, new GatewayError(404, 'invalid_request_error', 'Model not found', 'model_not_found'));
@@ -131,6 +131,7 @@ export async function complete(request: FastifyRequest<{ Body: CompletionRequest
     if (stream) body.stream_options = { ...stream_options, include_usage: true };
     if (route.upstreamClient) {
       upstreamCalled = true;
+      onUpstreamCall?.();
       upstream = await route.upstreamClient.open(body, controller.signal, attribution);
       if (!upstream.response.ok) throw await responseError(upstream);
     }

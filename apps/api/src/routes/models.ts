@@ -24,7 +24,13 @@ export function registerCustomerModels(app: FastifyInstance, ctx: AppContext) {
     const started = Date.now();
     const completionRequest = request as unknown as import('fastify').FastifyRequest<{ Body: CompletionRequest }>;
     completionRequest.body = { model, messages: [{ role: 'user', content: 'Reply with the single word: OK' }], max_tokens: 16 };
-    const result = await complete(completionRequest, reply, user, 'playground', ctx);
+    let upstreamCalled = false;
+    let result: Awaited<ReturnType<typeof complete>> | undefined;
+    try {
+      result = await complete(completionRequest, reply, user, 'playground', ctx, undefined, () => { upstreamCalled = true; });
+    } finally {
+      if (!upstreamCalled && (!result || typeof result !== 'object' || !('object' in result)) && lastTests.get(key) === now) lastTests.delete(key);
+    }
     if (reply.sent || !result || typeof result !== 'object' || !('object' in result)) return result;
     const response = result as unknown as { id: string; usage: { prompt_tokens: number; completion_tokens: number }; choices: Array<{ message?: { content?: string } }> };
     const reservation = await ctx.database.query<{ charge: string }>('SELECT charge FROM billing_reservation WHERE id = $1 AND user_id = $2 AND status = $3 LIMIT 1', [response.id.replace(/^gen-/, ''), user, 'settled']);
