@@ -23,10 +23,11 @@ test('default price path resolves overrides from the repository root', () => {
 });
 test('real prices and tier counts', async () => {
   const data = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(['regular','premium','unrestricted'].map(t => Object.keys(data[t]).length), [39,25,6]);
+  // IDs are the ones the owner's OmniRoute returns (prefix wz/ for regular and premium, wzu/ for unrestricted).
+  assert.deepEqual(['regular','premium','unrestricted'].map(t => Object.keys(data[t]).length), [39,19,6]);
   const entries = await loadDefaultPrices(file);
-  assert.equal(entries.length, 70);
-  for (const [model, price] of Object.entries({'weizerouter-v1':'4','gemini-3.8-flash-high':'6.5','weizerouter-v2':'0','wz/uc-deepseek-v4.1-flash':'11'})) assert.equal(entries.find(e => e.model === model)?.multiplier, parseUnits(price));
+  assert.equal(entries.length, 64);
+  for (const [model, price] of Object.entries({'wz/weizerouter-v1':'4','wz/gemini-3.8-flash-high':'6.5','wz/weizerouter-v2':'0','wz/cx/gpt-5.5':'6','wzu/wz/uc-deepseek-v4.1-flash':'11'})) assert.equal(entries.find(e => e.model === model)?.multiplier, parseUnits(price));
 });
 test('missing and invalid files', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'prices-'));
@@ -45,13 +46,13 @@ test('inserts once and concurrent applies preserve owner prices', async () => {
   const entries = await loadDefaultPrices(file);
   await db.query('INSERT INTO billing_price(model,multiplier,owner_id) VALUES ($1,$2,$3)', [entries[0].model, '123', 'owner']);
   const results = await Promise.all([applyDefaultPrices(db, 'owner', entries), applyDefaultPrices(db, 'owner', entries)]);
-  assert.equal(results.reduce((n,r) => n + r.added.length, 0), 69);
-  assert.equal(results.reduce((n,r) => n + r.skipped, 0), 71);
+  assert.equal(results.reduce((n,r) => n + r.added.length, 0), 63);
+  assert.equal(results.reduce((n,r) => n + r.skipped, 0), 65);
   const rows = await db.query('SELECT model,multiplier FROM billing_price');
-  assert.equal(rows.rowCount, 70);
+  assert.equal(rows.rowCount, 64);
   assert.equal(rows.rows.filter(r => r.model === entries[0].model).length, 1);
   assert.equal(rows.rows.find(r => r.model === entries[0].model).multiplier, '123');
   const again = await applyDefaultPrices(db, 'owner', entries);
   assert.equal(again.added.length, 0);
-  assert.equal(again.skipped, 70);
+  assert.equal(again.skipped, 64);
 });

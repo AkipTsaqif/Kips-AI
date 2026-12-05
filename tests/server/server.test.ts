@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { loadConfig } from '../../apps/api/src/config.js';
 import { startServer } from '../../apps/api/src/server.js';
+import { defaultPricesPath, loadDefaultPrices } from '../../apps/api/src/billing/default-prices.js';
 
 const databaseURL = process.env.TEST_DATABASE_URL;
 if (!databaseURL) throw new Error('TEST_DATABASE_URL must point to a fresh disposable database');
@@ -141,13 +142,16 @@ test('production server serves the portal, gates Google and resolves the owner l
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(account?.isOwner, true);
+    // Expect every model in the bundled defaults file, so editing the list does not break this test.
+    const expectedPrices = (await loadDefaultPrices(defaultPricesPath({}))).length;
+    assert.ok(expectedPrices > 0);
     let priceCount = 0;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       priceCount = Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count);
-      if (priceCount === 70) break;
+      if (priceCount === expectedPrices) break;
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    assert.equal(priceCount, 70);
+    assert.equal(priceCount, expectedPrices);
     assert.equal((await get('/api/owner/alerts', ownerCookie)).status, 200);
     assert.equal((await get('/api/owner/alerts', customerCookie)).status, 403);
     assert.equal((await get('/api/owner/alerts')).status, 401);
