@@ -149,9 +149,19 @@ test('production server serves the portal, gates Google and resolves the owner l
     assert.deepEqual(await order.json(), { error: 'payments_unavailable' });
 
     await server.close();
-    await database.query('DELETE FROM billing_price');
-    server = await startServer(config, { database, mailer });
-    assert.equal(Number((await database.query('SELECT count(*) AS count FROM billing_price')).rows[0].count), 70);
+    const dir = await mkdtemp(join(tmpdir(), 'kips-existing-owner-'));
+    const previous = process.env.KIPS_DEFAULT_PRICES_FILE;
+    try {
+      const path = join(dir, 'prices.json');
+      await writeFile(path, JSON.stringify({ regular: { 'startup-only-model': '1' } }));
+      process.env.KIPS_DEFAULT_PRICES_FILE = path;
+      server = await startServer(config, { database, mailer });
+      assert.equal(Number((await database.query("SELECT count(*) AS count FROM billing_price WHERE model='startup-only-model'")).rows[0].count), 1);
+    } finally {
+      if (previous === undefined) delete process.env.KIPS_DEFAULT_PRICES_FILE;
+      else process.env.KIPS_DEFAULT_PRICES_FILE = previous;
+      await rm(dir, { recursive: true, force: true });
+    }
     assert.equal((await fetch(server.address + '/healthz')).status, 200);
   } finally {
     await server?.close();
