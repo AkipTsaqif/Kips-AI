@@ -261,7 +261,7 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
      * candidate key first; nothing is stored unless OmniRoute accepts it, so a
      * typo cannot silently replace a working key.
      */
-    async save(tier: Tier, ownerId: string, input: UpstreamSettingsInput & { apiKey?: string }) {
+    async save(tier: Tier, ownerId: string, input: UpstreamSettingsInput & { apiKey?: string }, options?: { onlyIfMissing?: boolean }) {
       const existing = await row(tier);
       const apiKey = input.apiKey ?? (existing ? openApiKey(secret, existing.api_key_ciphertext) : undefined);
       if (!apiKey) throw new UpstreamError('invalid_settings', 'Enter the OmniRoute API key.');
@@ -271,7 +271,7 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
       const modelRows = await fetchUpstreamModelRows(settings, apiKey, fetchImpl);
       const sealed = input.apiKey ? sealApiKey(secret, input.apiKey) : existing!.api_key_ciphertext;
       const last4 = input.apiKey ? input.apiKey.slice(-4) : existing!.api_key_last4;
-      await database.query(
+      const saved = await database.query(
         `INSERT INTO upstream_tier (tier, base_url, api_key_ciphertext, api_key_last4, allow_insecure_http, input_bound, output_bound,
            default_output_hold, timeout_first_token_ms, timeout_idle_ms, timeout_total_ms, trusted_private_http, models, capabilities,
            models_refreshed_at, last_error, last_checked_at, owner_id, updated_at)
@@ -281,11 +281,13 @@ export function createUpstreamStore(database: Pool, secret: string, fetchImpl: t
            default_output_hold = EXCLUDED.default_output_hold, timeout_first_token_ms = EXCLUDED.timeout_first_token_ms,
            timeout_idle_ms = EXCLUDED.timeout_idle_ms, timeout_total_ms = EXCLUDED.timeout_total_ms, trusted_private_http = EXCLUDED.trusted_private_http,
            models = EXCLUDED.models, capabilities = EXCLUDED.capabilities, models_refreshed_at = EXCLUDED.models_refreshed_at,
-           last_error = NULL, last_checked_at = EXCLUDED.last_checked_at, owner_id = EXCLUDED.owner_id, updated_at = EXCLUDED.updated_at`,
+           last_error = NULL, last_checked_at = EXCLUDED.last_checked_at, owner_id = EXCLUDED.owner_id, updated_at = EXCLUDED.updated_at
+         WHERE NOT $16`,
         [tier, settings.baseURL, sealed, last4, settings.allowInsecureHttp, settings.inputBound, settings.outputBound,
           settings.defaultOutputHold, settings.timeoutFirstTokenMs, settings.timeoutIdleMs, settings.timeoutTotalMs, settings.trustedPrivateHttp,
-          JSON.stringify(modelRows.ids), JSON.stringify(modelRows.capabilities), ownerId],
+          JSON.stringify(modelRows.ids), JSON.stringify(modelRows.capabilities), ownerId, options?.onlyIfMissing === true],
       );
+      if (!saved.rowCount) return null;
       adapters.delete(tier);
       return present((await row(tier))!);
     },

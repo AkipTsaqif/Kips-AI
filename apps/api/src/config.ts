@@ -101,7 +101,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     fixedIdr: integer('KIPS_SUMOPOD_FEE_FIXED_IDR', 0, 0), timeoutMs: integer('KIPS_SUMOPOD_TIMEOUT_MS', 10000, 1, 10000), returnBaseUrl: publicURL,
   };
   const fallbackQris = env.KIPS_FALLBACK_QRIS?.trim() || undefined;
+  const seedKeys = { regular: env.KIPS_SEED_UPSTREAM_REGULAR_KEY, premium: env.KIPS_SEED_UPSTREAM_PREMIUM_KEY, unrestricted: env.KIPS_SEED_UPSTREAM_UNRESTRICTED_KEY };
+  if (Object.values(seedKeys).some(Boolean) && !env.KIPS_SEED_UPSTREAM_URL) throw new Error('KIPS_SEED_UPSTREAM_URL is required when seed keys are set');
+  const seedUpstream = env.KIPS_SEED_UPSTREAM_URL ? { baseURL: env.KIPS_SEED_UPSTREAM_URL, keys: seedKeys } : undefined;
   return {
+    seedUpstream,
     publicURL,
     databaseURL,
     authSecret,

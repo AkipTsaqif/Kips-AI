@@ -1,4 +1,6 @@
 import { createSumoPodGateway } from './payments/sumopod.js';
+import { createUpstreamStore } from './gateway/upstream.js';
+import { seedUpstreams } from './gateway/seed-upstreams.js';
 import pg from 'pg';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -55,6 +57,11 @@ function loggerOptions() {
         'req.headers.cookie',
         'req.headers.x-api-key',
         'apiKey',
+        'seedUpstream.keys',
+        '*.seedUpstream.keys',
+        'KIPS_SEED_UPSTREAM_REGULAR_KEY',
+        'KIPS_SEED_UPSTREAM_PREMIUM_KEY',
+        'KIPS_SEED_UPSTREAM_UNRESTRICTED_KEY',
         'webhookSecret',
         '*.apiKey',
         '*.webhookSecret',
@@ -177,7 +184,12 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
       const result = await applyDefaultPrices(database, id, prices);
       app!.log.info(`Default prices: added ${result.added.length}, skipped ${result.skipped}`);
     };
-    if (ownerId) await applyPrices(ownerId);
+    const applySeeds = async (id: string) => {
+      if (!config.seedUpstream) return;
+      const results = await seedUpstreams(createUpstreamStore(database, config.upstreamSecret), id, config.seedUpstream);
+      for (const result of results) if (result.result === 'failed') app!.log.warn(`Could not seed ${result.tier}: ${result.code}`);
+    };
+    if (ownerId) { await applyPrices(ownerId); await applySeeds(ownerId); }
 
     app.addHook('onRequest', async (request, reply) => {
       const path = pathOnly(request.url);
@@ -225,6 +237,7 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
             ownerTimer = undefined;
             try { await applyPrices(found); }
             catch (error) { app?.log.error({ err: error }, 'Default prices apply failed'); }
+            await applySeeds(found);
           }
         }).catch(error => {
           if (app?.log && typeof app.log.error === 'function') app.log.error({ err: error instanceof Error ? error.message : 'owner lookup failed' }, 'Owner lookup failed');

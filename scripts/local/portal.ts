@@ -4,6 +4,8 @@ import { seedDemoReview } from './demo-review.js';
 import { PORTAL_ROUTES } from '../../apps/web/src/routes.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { createApp } from '../../apps/api/src/app.js';
+import { createUpstreamStore, TIERS } from '../../apps/api/src/gateway/upstream.js';
+import { parseKeysFile, seedUpstreams } from '../../apps/api/src/gateway/seed-upstreams.js';
 import { createAuth } from '../../apps/api/src/auth/auth.js';
 import { applyDefaultPrices, defaultPricesPath, loadDefaultPrices } from '../../apps/api/src/billing/default-prices.js';
 import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
@@ -118,6 +120,8 @@ function upstream() {
   return { baseURL, model, apiKey, inputBound, outputBound };
 }
 
+export function shouldInsertFixturePrice(connected: boolean): boolean { return !connected; }
+
 export async function startLocalPortal(options: LocalOptions) {
   const { host, origin, password, authSecret, port } = options;
   const url = new URL(origin), databaseURL = new URL(options.databaseURL);
@@ -146,9 +150,20 @@ export async function startLocalPortal(options: LocalOptions) {
     }
     const ownerAccountId = await account(demoEmails[0], 'Local owner');
     await applyDefaultPrices(db, ownerAccountId, await loadDefaultPrices(defaultPricesPath()));
+    const store = createUpstreamStore(db, options.upstreamSecret ?? process.env.KIPS_UPSTREAM_SECRET ?? authSecret);
+    if (!omniRoute) {
+      let text: string | undefined;
+      try { text = await readFile(process.env.KIPS_LOCAL_KEYS_FILE || new URL('keys.txt', root), 'utf8'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Could not read local keys file'); }
+      if (text !== undefined) {
+        const results = await seedUpstreams(store, ownerAccountId, { baseURL: process.env.KIPS_LOCAL_UPSTREAM_URL || 'https://omniroute.vps.relpenasal.org/', keys: parseKeysFile(text) });
+        for (const result of results) console.log(result.result === 'seeded' ? `Seeded ${result.tier}: ${result.models} models` : result.result === 'skipped' ? `Skipped ${result.tier}: already connected` : `Could not seed ${result.tier}: ${result.code}`);
+      }
+    }
     const customerId = await account(demoEmails[1], 'Local customer');
     if (process.env.KIPS_LOCAL_DEMO_REVIEW === '1') await seedDemoReview(db, customerId);
-    await db.query('INSERT INTO billing_price(model,multiplier,owner_id) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM billing_price WHERE model=$1)', [omniRoute?.model ?? 'fixture-enabled', omniRoute ? 1000 : 1000000, ownerAccountId]);
+    const connected = (await Promise.all(TIERS.map(tier => store.status(tier)))).some(Boolean);
+    if (omniRoute || shouldInsertFixturePrice(connected)) await db.query('INSERT INTO billing_price(model,multiplier,owner_id) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM billing_price WHERE model=$1)', [omniRoute?.model ?? 'fixture-enabled', omniRoute ? 1000 : 1000000, ownerAccountId]);
     app = createApp({auth,database:db,baseURL:origin,ownerAccountId,omniRoute,upstreamSecret:options.upstreamSecret ?? process.env.KIPS_UPSTREAM_SECRET ?? authSecret, payments:{minIdr:1000,maxIdr:100000,presets:[10000,50000],creditsPerIdr:1000n,manualShopeePay:{staticPayload:SYNTHETIC_MERCHANT_QRIS,demo:true}}});
     app.addHook('onRequest', async (req,reply) => {
       if (req.headers.host !== url.host) return reply.code(403).send({error:'Use the printed loopback URL'});
