@@ -7,6 +7,7 @@ RUN npm ci
 
 COPY apps ./apps
 COPY db ./db
+COPY config ./config
 COPY scripts/local ./scripts/local
 COPY tests/helpers/synthetic-qris.ts ./tests/helpers/synthetic-qris.ts
 RUN npm run build
@@ -22,6 +23,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/apps ./apps
 COPY --from=build /app/db ./db
+COPY --from=build /app/config ./config
 COPY --from=build /app/dist/web ./dist/web
 
 EXPOSE 4178
@@ -41,6 +43,7 @@ COPY package.json package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps ./apps
 COPY --from=build /app/db ./db
+COPY --from=build /app/config ./config
 COPY --from=build /app/dist/web ./dist/web
 COPY --from=build /app/scripts/local ./scripts/local
 COPY --from=build /app/tests/helpers/synthetic-qris.ts ./tests/helpers/synthetic-qris.ts

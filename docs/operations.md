@@ -147,6 +147,10 @@ Load the models. Set tier timeouts and default output hold. Set prices, then run
 
 ## 9. Set payments and prices
 
+### Default model prices
+
+At startup, `config/default-prices.json` fills prices only for models with no price. It never overwrites an owner price or creates another version for a priced model. A multiplier of x0 means free. Tier keys organize the file only; they do not route models. Restart to apply new entries. Set `KIPS_DEFAULT_PRICES_FILE` to override the file path.
+
 In **Owner payments**:
 
 1. Set the merchant QRIS payload.

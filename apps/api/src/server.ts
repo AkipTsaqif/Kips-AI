@@ -1,6 +1,8 @@
 import { createSumoPodGateway } from './payments/sumopod.js';
 import pg from 'pg';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { applyDefaultPrices, loadDefaultPrices } from './billing/default-prices.js';
 import { createApp } from './app.js';
 import { createAuth } from './auth/auth.js';
 import { createLogMailer, createSmtpMailer, type TemplateMailer } from './auth/mail.js';
@@ -133,6 +135,8 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
   };
 
   try {
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const prices = await loadDefaultPrices(resolve(root, process.env.KIPS_DEFAULT_PRICES_FILE || 'config/default-prices.json'));
     await runMigrations(database);
     ownerId = await findOwner();
 
@@ -170,6 +174,11 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
     // accept the lazy owner resolver and a null QRIS fallback. Keep this
     // entrypoint source-compatible with the pre-foundation worktree as well.
     app = createApp(appOptions as unknown as Parameters<typeof createApp>[0]);
+    const applyPrices = async (id: string) => {
+      const result = await applyDefaultPrices(database, id, prices);
+      app!.log.info(`Default prices: added ${result.added.length}, skipped ${result.skipped}`);
+    };
+    if (ownerId) await applyPrices(ownerId);
 
     app.addHook('onRequest', async (request, reply) => {
       const path = pathOnly(request.url);
@@ -210,11 +219,13 @@ export async function startServer(config: ServerConfig, dependencies: ServerDepe
       ownerTimer = setInterval(() => {
         if (ownerPolling || ownerId) return;
         ownerPolling = true;
-        void findOwner().then(found => {
+        void findOwner().then(async found => {
           if (found) {
             ownerId = found;
             if (ownerTimer) clearInterval(ownerTimer);
             ownerTimer = undefined;
+            try { await applyPrices(found); }
+            catch (error) { app?.log.error({ err: error }, 'Default prices apply failed'); }
           }
         }).catch(error => {
           if (app?.log && typeof app.log.error === 'function') app.log.error({ err: error instanceof Error ? error.message : 'owner lookup failed' }, 'Owner lookup failed');

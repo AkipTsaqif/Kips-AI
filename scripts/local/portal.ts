@@ -4,6 +4,7 @@ import { PORTAL_ROUTES } from '../../apps/web/src/routes.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { createApp } from '../../apps/api/src/app.js';
 import { createAuth } from '../../apps/api/src/auth/auth.js';
+import { applyDefaultPrices, loadDefaultPrices } from '../../apps/api/src/billing/default-prices.js';
 import { SYNTHETIC_MERCHANT_QRIS } from '../../tests/helpers/synthetic-qris.js';
 
 // upstreamSecret encrypts owner-entered OmniRoute keys (Owner models page).
@@ -143,6 +144,7 @@ export async function startLocalPortal(options: LocalOptions) {
       return signup.user.id;
     }
     const ownerAccountId = await account(demoEmails[0], 'Local owner');
+    await applyDefaultPrices(db, ownerAccountId, await loadDefaultPrices(new URL('config/default-prices.json', root)));
     await account(demoEmails[1], 'Local customer');
     await db.query('INSERT INTO billing_price(model,multiplier,owner_id) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM billing_price WHERE model=$1)', [omniRoute?.model ?? 'fixture-enabled', omniRoute ? 1000 : 1000000, ownerAccountId]);
     app = createApp({auth,database:db,baseURL:origin,ownerAccountId,omniRoute,upstreamSecret:options.upstreamSecret ?? process.env.KIPS_UPSTREAM_SECRET ?? authSecret, payments:{minIdr:1000,maxIdr:100000,presets:[10000,50000],creditsPerIdr:1000n,manualShopeePay:{staticPayload:SYNTHETIC_MERCHANT_QRIS,demo:true}}});
