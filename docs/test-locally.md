@@ -7,6 +7,10 @@ From `D:\Projects\kips-ai`, run `npm run local`. A fresh checkout needs Node 24+
 3. Create an API key in the customer portal. Use the printed URL plus `/v1` as the base URL in your OpenAI-compatible client; the default model is `fixture-enabled`. A test completion uses 5 demo credits. Refresh the portal to see the debit and call history.
 4. Stop with Ctrl+C in the launch terminal. The native launcher is disposable: accounts, orders, keys and balances do not survive. For local persistent data, see [local Compose](local-compose.md).
 
+## Try the payment review page
+
+Run `KIPS_LOCAL_DEMO_REVIEW=1 npm run local` in Git Bash. Sign in as `owner@local.invalid` and open `/owner/payments`. Under **Needs review**, credit the late item and dismiss the mismatch with a note. Check **Resolved**. In another browser window, sign in as `customer@local.invalid` and check the balance. These items are synthetic, and the local database is disposable.
+
 ## Connect your OmniRoute (Owner models page)
 
 This is the recommended way to test real models. Your OmniRoute decides which models a key may use, so each Kips tier gets its own OmniRoute key. Customers can buy and use each tier.
